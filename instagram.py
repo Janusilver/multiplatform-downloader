@@ -86,8 +86,43 @@ def _get_json(url: str, cookie: str, proxy: str = "", params: dict | None = None
     proxy_arg = None
     if proxy:
         proxy_arg = proxy if "://" in proxy else "http://" + proxy
-    r = cr.get(url, headers=headers, params=params, proxy=proxy_arg,
-               impersonate="chrome", timeout=30)
+    # 2026-12-15 实测：会话被平台注销时，请求会 302 到首页并回 Set-Cookie
+    # `sessionid=deleted`；旧实现 allow_redirects=True 会一直跟随直到 TooManyRedirects。
+    # 另一种情况是冷 Cookie 首次 302 带新 Set-Cookie，需要合并后重试一次同一 URL。
+    for attempt in range(2):
+        r = cr.get(url, headers=headers, params=params, proxy=proxy_arg,
+                   impersonate="chrome", timeout=30, allow_redirects=False)
+        if not (300 <= r.status_code < 400):
+            break
+        loc = r.headers.get("location") or ""
+        set_cookies = [v for k, v in r.headers.multi_items() if k.lower() == "set-cookie"]
+        deleted = any("sessionid=deleted" in v.lower() for v in set_cookies)
+        home_wall = loc.rstrip("/") in {"https://www.instagram.com", "https://www.instagram.com/#"}
+        if deleted or "/accounts/login" in loc or home_wall:
+            raise RuntimeError("Instagram 登录态已失效（服务端返回 sessionid=deleted 或重定向到主页）；"
+                               "请重新导出 instagram_cookies.txt")
+        if attempt == 0 and set_cookies:
+            jar = {}
+            for part in cookie.split(";"):
+                if "=" in part:
+                    k, v = part.strip().split("=", 1)
+                    jar[k] = v
+            for sc in set_cookies:
+                kv = sc.split(";", 1)[0].strip()
+                if "=" not in kv:
+                    continue
+                k, v = kv.split("=", 1)
+                if v.strip().lower() == "deleted" or "max-age=0" in sc.lower():
+                    jar.pop(k, None)
+                else:
+                    jar[k] = v
+            cookie = "; ".join(f"{k}={v}" for k, v in jar.items())
+            headers["Cookie"] = cookie
+            continue
+        raise RuntimeError(f"Instagram 接口返回重定向（{r.status_code} → {loc[:80]}），请稍后重试或重新导出 Cookie")
+    if 300 <= r.status_code < 400:
+        loc = r.headers.get("location") or ""
+        raise RuntimeError(f"Instagram 接口返回重定向（{r.status_code} → {loc[:80]}），请稍后重试或重新导出 Cookie")
     r.raise_for_status()
     return r.json()
 

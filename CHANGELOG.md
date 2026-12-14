@@ -2,6 +2,11 @@
 
 面向用户的版本说明以 [GitHub Releases](https://github.com/Janusilver/multiplatform-downloader/releases) 为准；这里记录尚未发布的改动和概要。
 
+## Unreleased
+
+- Instagram 单帖接口改用不自动跟随 302：识别会话被服务端注销（`Set-Cookie: sessionid=deleted`）或跳登录/首页时直接提示重新导出 `instagram_cookies.txt`，不再报 `Maximum (30) redirects followed`；冷 Cookie 首次 302 带回新 Set-Cookie 时合并后重试一次。补 2 条回归测试（51 unittest）。
+- 维护记录补充播放列表 2/2、X 主页混合模式、Reels 独立入口的补跑结果；按用户要求本次不单独升版本。
+
 ## 1.7.3 — 2026-12-15
 
 - 修复抖音实况图只下到部分 mp4 仍显示全部成功：实况视频地址按 `watermark=0` 的官方 play 地址优先、其余候选回退，且下载不再携带 Cookie/Referer；封面与动图都成功才计为完成。实测 12 张实况图全部封面 + 12/12 mp4 成功。
