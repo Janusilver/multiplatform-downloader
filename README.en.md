@@ -17,9 +17,10 @@
 ## Why this project
 
 - **Careful support for Chinese platforms**: Douyin galleries and Live Photos (cover jpg + motion mp4); Xiaohongshu originals and Live Photos; Bilibili 1080P/4K video with audio merged automatically.
-- **More than one link at a time**: paste a whole share message, a multi-line queue or a clipboard link; keep download history; batch-download X user profiles with filters.
+- **Visible batch progress**: paste a whole share message, a multi-line queue or a clipboard link; each task shows waiting / running / succeeded / failed / cancelled; cancel the current batch or retry only unfinished items. Download history and X profile batches with filters are included.
 - **Local-first**: no project-operated server, account system, ads or telemetry. Cookies are used only with their matching platforms; see [PRIVACY.md](PRIVACY.md).
 - **Ready to run**: the Windows release bundles Python, yt-dlp, curl_cffi and ffmpeg, plus a first-run guide and a cookie-export browser extension.
+- **Verified updates**: update checks run at startup; the app can download an update in the background and verify SHA-256, then open its folder for manual replacement. It never modifies the running exe.
 
 ## Supported platforms
 
@@ -45,7 +46,7 @@ Where a platform exposes only a compressed preview or a watermarked stream, the 
    The exe is **not commercially code-signed**, so SmartScreen may show an unknown publisher. Download only from this repository's Releases and never disable antivirus software to run it. First launch can take several seconds because the single-file bundle is extracted.
 2. **Install the cookie-export extension**: open the app, click the guide button (Chinese label「引导」), choose the install-extension button, then open `edge://extensions/` (Chrome: `chrome://extensions/`), enable Developer mode, choose “Load unpacked” and select the opened `cookie-export` folder.
 3. **Export the cookies you need**: log in to the relevant site, click the extension icon and export. Place the txt file next to the exe and restart the app. At minimum: `douyin_cookies.txt` for Douyin, `twitter_cookies.txt` for X profile batches, and `instagram_cookies.txt` for Instagram single posts. Others are optional as listed above. Cookies normally expire after a few weeks; re-export after they stop working.
-4. **Download**: paste links into the window (whole share messages, multiple lines and clipboard detection are supported), then click the start button. Files go to `downloads/` next to the exe by default and the output folder can be changed; X profile batches use `<output folder>/<username>/`.
+4. **Download**: paste links into the window (whole share messages, multiple lines and clipboard detection are supported), then click the start button. The queue shows each task's status; cancel the batch or retry only unfinished tasks. Files go to `downloads/` next to the exe by default and the output folder can be changed; X profile batches use `<output folder>/<username>/`.
 
 > For CLI scripts, files go to `downloads/` next to the script. Cookie lookup checks the exe folder, its parent, or the current working directory; restart after exporting your first cookie. Troubleshooting is in [docs/FAQ.md](docs/FAQ.md) (Chinese).
 
@@ -89,6 +90,7 @@ Every script supports `--help`. `x_profile.py` also accepts `--images-only`, `--
 - **Instagram profile batches** are currently unavailable; single posts and Reels work.
 - Some **Xiaohongshu videos** carry the creator's platform watermark because the original source is not exposed on the web.
 - Paths, proxy settings and security software may affect browser startup. If the browser exits immediately, see [docs/FAQ.md](docs/FAQ.md) (Chinese).
+- Updates are only downloaded when the Release provides a SHA-256; after verification the app just opens the download folder for manual replacement, and source runs only open the release page. There is no commercial code-signing certificate yet, so SHA-256 verifies integrity, not the publisher's identity.
 - This is a **source-available, noncommercial project**, not an OSI-approved open-source project. See the license below.
 
 ## Privacy, security and contributing

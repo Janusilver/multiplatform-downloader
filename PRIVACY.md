@@ -9,6 +9,7 @@
 - **首次使用状态**：`%LOCALAPPDATA%\multiplatform-downloader\state.json`（非 Windows 为用户主目录下的同类路径）只记录引导是否关闭等偏好。
 - **扩展文件**：「安装扩展」会把它复制到 `%LOCALAPPDATA%\multiplatform-downloader\cookie-export`，方便你从浏览器加载。
 - **临时浏览器目录**：抖音解析与 X 主页批量会启动无头浏览器，使用系统临时目录下的独立配置（退出时应清理，异常退出可能残留）。运行期间，导出的 X Cookie 会被注入这个临时浏览器会话，不会改动你日常浏览器的登录态。
+- **更新包**：确认更新后，程序从本仓库 GitHub Release 下载 exe 到 `%LOCALAPPDATA%\multiplatform-downloader\updates` 并校验 SHA-256，通过后打开该目录供你手动替换。程序不会自动改动正在运行的 exe；未通过校验的下载不会保留为可用更新。
 - **错误日志**：未捕获的 GUI 异常写入程序目录的 `error.log`。日志可能包含链接或错误响应，公开前请先脱敏。
 
 以上文件都不应提交到 Git；仓库的 `.gitignore` 已排除 Cookie、历史、下载内容、构建产物和日志。
@@ -18,7 +19,7 @@
 程序只会按你的操作发起网络请求：
 
 - 访问你选择下载的平台及其图片/视频 CDN，以及 `yt-dlp` 使用的对应平台接口；
-- 启动时访问 GitHub 的公开接口检查新版：`https://api.github.com/repos/Janusilver/multiplatform-downloader/releases/latest`，不携带 Cookie；
+- 启动时访问 GitHub 的公开接口检查新版：`https://api.github.com/repos/Janusilver/multiplatform-downloader/releases/latest`，不携带 Cookie；只有你确认后才下载 Release 的 exe 和公开的 `SHA256SUMS.txt`；
 - 如果你在界面或命令行配置了代理，上述流量会经过该代理；
 - 浏览器扩展只在本地通过 `chrome.cookies` 读取所选域名的 Cookie、通过 `chrome.downloads` 保存到浏览器下载目录，**不发起网络请求**。
 

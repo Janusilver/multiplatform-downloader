@@ -29,6 +29,7 @@ import argparse
 import re
 import shutil
 import sys
+import threading
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -167,7 +168,8 @@ def _fmt_opts(ffmpeg: Path | None) -> dict:
 
 
 def process(url: str, out_dir: Path, cookie_path: str | None = None,
-            proxy: str = "", playlist: bool = False, max_items: int = 20) -> bool:
+            proxy: str = "", playlist: bool = False, max_items: int = 20,
+            cancel_event: threading.Event | None = None) -> bool:
     """下载单条视频或播放列表。成功返回 True。"""
     out_dir.mkdir(parents=True, exist_ok=True)
     seed = rd_seed(url)
@@ -185,6 +187,8 @@ def process(url: str, out_dir: Path, cookie_path: str | None = None,
     except ImportError as e:
         print(f"  [!] 缺少 yt-dlp：{e}")
         return False
+    if cancel_event is not None and cancel_event.is_set():
+        raise InterruptedError("已取消")
 
     want_list = should_download_playlist(url, playlist)
     opts = _fmt_opts(_find_ffmpeg(Path(__file__).resolve().parent))
@@ -219,6 +223,11 @@ def process(url: str, out_dir: Path, cookie_path: str | None = None,
         opts["proxy"] = proxy
     else:
         print("  [*] 未设置代理：YouTube 在境外，直连大概率超时（可加 --proxy http://127.0.0.1:7890）")
+    if cancel_event is not None:
+        def _cancel_hook(_d):
+            if cancel_event.is_set():
+                raise InterruptedError("已取消")
+        opts["progress_hooks"] = [_cancel_hook]
 
     before = _snapshot(out_dir)
 
@@ -232,6 +241,8 @@ def process(url: str, out_dir: Path, cookie_path: str | None = None,
 
     try:
         err = _download(opts)
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError("已取消")
         if err is not None and opts.get("cookiefile"):
             # 登录态 Cookie 会触发 YouTube 的 SABR-only 实验（只下发图片流），格式全不可用；
             # 公开视频去掉 Cookie 反而能解析，所以自动回退一次。
@@ -239,6 +250,8 @@ def process(url: str, out_dir: Path, cookie_path: str | None = None,
             print("  [*] 去掉 Cookie 重试（登录态可能触发 SABR-only 实验）...")
             opts.pop("cookiefile", None)
             err = _download(opts)
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("已取消")
     finally:
         if cookie_tmp_dir:
             shutil.rmtree(cookie_tmp_dir, ignore_errors=True)

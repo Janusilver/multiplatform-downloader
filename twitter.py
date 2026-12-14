@@ -18,6 +18,7 @@ import argparse
 import re
 import shutil
 import sys
+import threading
 from pathlib import Path
 
 import yt_dlp
@@ -51,7 +52,8 @@ def is_profile(url: str) -> bool:
 
 
 def process(url: str, out_dir: Path, cookie_path: str | None = None,
-            proxy: str = "", max_items: int = 50) -> bool:
+            proxy: str = "", max_items: int = 50,
+            cancel_event: threading.Event | None = None) -> bool:
     """下载单条推文。X 用户主页批量 yt-dlp 不支持，明确提示局限。out_dir 需已存在。
     成功（有文件落地）返回 True，失败/不支持返回 False。"""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -59,6 +61,8 @@ def process(url: str, out_dir: Path, cookie_path: str | None = None,
         print("  [!] X 主页批量暂不支持：yt-dlp 只能下载单条推文（/status/ID）。")
         print("      请粘贴具体推文链接，例如 https://x.com/用户名/status/12345")
         return False
+    if cancel_event is not None and cancel_event.is_set():
+        raise InterruptedError("已取消")
     # 单条推文：作者名_推文ID.ext。不带 playlist_index（单条时它变 NA，污染文件名）
     tmpl = "%(uploader)s_%(id)s.%(ext)s"
     opts: dict = {
@@ -86,6 +90,11 @@ def process(url: str, out_dir: Path, cookie_path: str | None = None,
         if "://" not in proxy:                   # yt-dlp 要求带 scheme
             proxy = "http://" + proxy
         opts["proxy"] = proxy
+    if cancel_event is not None:
+        def _cancel_hook(_d):
+            if cancel_event.is_set():
+                raise InterruptedError("已取消")
+        opts["progress_hooks"] = [_cancel_hook]
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             ydl.download([url])

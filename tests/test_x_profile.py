@@ -107,6 +107,7 @@ class XProfileFlow(unittest.TestCase):
                 self.assertEqual(c.kwargs, {
                     "cookie_path": "fake-cookie.txt",
                     "proxy": "http://127.0.0.1:7890",
+                    "cancel_event": None,
                 })
             pause.assert_called_once_with(2, None)
 
@@ -174,6 +175,7 @@ class XProfileGuiRouting(unittest.TestCase):
         )
         app.posts = []
         app._post = app.posts.append
+        app._cancel_event = threading.Event()
         return app
 
     def test_profile_url_routes_to_x_profile(self):
@@ -188,7 +190,7 @@ class XProfileGuiRouting(unittest.TestCase):
             process.assert_called_once_with(
                 "jack", Path(d) / "jack", str(fake_cookie),
                 proxy="http://127.0.0.1:7890", max_items=3,
-                videos_only=True, images_only=False,
+                videos_only=True, images_only=False, cancel=app._cancel_event,
             )
 
     def test_single_tweet_still_routes_to_twitter(self):
@@ -204,7 +206,7 @@ class XProfileGuiRouting(unittest.TestCase):
             self.assertTrue(ok)
             single.assert_called_once_with(
                 url, Path(d), cookie_path=str(fake_cookie),
-                proxy="http://127.0.0.1:7890")
+                proxy="http://127.0.0.1:7890", cancel_event=app._cancel_event)
             profile.assert_not_called()
 
     def test_profile_without_cookie_or_with_bad_limit_is_rejected(self):
