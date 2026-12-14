@@ -182,6 +182,53 @@ class InstagramTests(unittest.TestCase):
         ])
         self.assertEqual(instagram.extract_media({"media_type": 1}), [])
 
+    def test_get_json_reports_deleted_session_instead_of_redirect_loop(self):
+        class Headers:
+            def get(self, key, default=None):
+                return "https://www.instagram.com/#" if key == "location" else default
+
+            def multi_items(self):
+                return [("set-cookie", "sessionid=deleted; Max-Age=0; path=/")]
+
+        class Resp:
+            status_code = 302
+            headers = Headers()
+
+        with patch.object(instagram.cr, "get", return_value=Resp()) as get:
+            with self.assertRaisesRegex(RuntimeError, "登录态已失效"):
+                instagram._get_json("https://www.instagram.com/api/v1/media/1/info/", "sessionid=old")
+        self.assertEqual(get.call_count, 1)
+        self.assertFalse(get.call_args.kwargs.get("allow_redirects", True))
+
+    def test_get_json_merges_cold_cookie_redirect_once(self):
+        class Headers302:
+            def get(self, key, default=None):
+                return "https://www.instagram.com/api/v1/media/1/info/" if key == "location" else default
+
+            def multi_items(self):
+                return [("set-cookie", "mid=newmid; path=/; domain=.instagram.com")]
+
+        class Resp302:
+            status_code = 302
+            headers = Headers302()
+
+        class Resp200:
+            status_code = 200
+            headers = {}
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"items": [{"id": "1"}]}
+
+        with patch.object(instagram.cr, "get", side_effect=[Resp302(), Resp200()]) as get:
+            out = instagram._get_json("https://www.instagram.com/api/v1/media/1/info/", "sessionid=old")
+        self.assertEqual(out["items"][0]["id"], "1")
+        self.assertEqual(get.call_count, 2)
+        self.assertIn("sessionid=old", get.call_args_list[1].kwargs["headers"]["Cookie"])
+        self.assertIn("mid=newmid", get.call_args_list[1].kwargs["headers"]["Cookie"])
+
 
 class XiaohongshuTests(unittest.TestCase):
     def test_clean_js_and_parse_state(self):
