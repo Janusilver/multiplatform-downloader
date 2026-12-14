@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -63,21 +65,68 @@ JS_STATE = """
 })()
 """
 
+_X_USER_RE = re.compile(r"[A-Za-z0-9_]{1,15}\Z")
+_X_PROFILE_HOSTS = {
+    "x.com", "www.x.com", "mobile.x.com",
+    "twitter.com", "www.twitter.com", "mobile.twitter.com",
+}
+_X_RESERVED = {
+    "home", "explore", "search", "i", "settings", "notifications",
+    "messages", "compose", "login", "logout", "signup",
+}
+
+
+def profile_user(raw: str) -> str:
+    """把 X / Twitter 主页 URL、@用户名或纯用户名规范成用户名；非法输入抛 ValueError。"""
+    value = raw.strip()
+    if not value:
+        raise ValueError("主页链接或用户名不能为空")
+    lower = value.lower()
+    if "://" in value or lower.startswith(tuple(f"{host}/" for host in sorted(_X_PROFILE_HOSTS))):
+        parts = urlsplit(value if "://" in value else f"https://{value}")
+        if (parts.hostname or "").lower() not in _X_PROFILE_HOSTS:
+            raise ValueError("只支持 X / Twitter 的用户主页链接")
+        segments = [p for p in parts.path.split("/") if p]
+        if len(segments) == 2 and segments[1].lower() == "media":
+            segments = segments[:1]
+        if len(segments) != 1:
+            raise ValueError("只支持用户主页链接，例如 https://x.com/jack")
+        username = segments[0].lstrip("@")
+    else:
+        username = value.strip("/").lstrip("@")
+    if username.lower() in _X_RESERVED or not _X_USER_RE.fullmatch(username):
+        raise ValueError("不是有效的 X 用户名（1–15 位字母、数字或下划线）")
+    return username
+
+
+def _check_cancel(cancel: threading.Event | None) -> None:
+    if cancel is not None and cancel.is_set():
+        raise InterruptedError("已取消")
+
+
+def _pause(seconds: float, cancel: threading.Event | None) -> None:
+    if cancel is not None:
+        if cancel.wait(seconds):
+            raise InterruptedError("已取消")
+    else:
+        time.sleep(seconds)
+
 
 def load_cookie_pairs(path: str) -> list[tuple[str, str]]:
     """读扩展导出的 Netscape 格式 Cookie，返回 [(name, value)]。"""
     pairs = []
-    for line in open(path, encoding="utf-8"):
-        line = line.strip()
-        if not line:
-            continue
-        if line.startswith("#HttpOnly_"):
-            line = line[len("#HttpOnly_"):]
-        elif line.startswith("#"):
-            continue
-        p = line.split("\t")
-        if len(p) >= 7:
-            pairs.append((p[5], p[6]))
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("#HttpOnly_"):
+                line = line[len("#HttpOnly_"):]
+            elif line.startswith("#"):
+                continue
+            p = line.split("\t")
+            if len(p) >= 7:
+                pairs.append((p[5], p[6]))
     return pairs
 
 
@@ -110,11 +159,13 @@ def orig_url(url: str) -> str | None:
 
 def collect(user: str, cookie_path: str, proxy: str = "",
             max_ids: int = 0, max_rounds: int = 60, timeout: float = 120,
-            path: str = "media") -> tuple[list[str], list[str]]:
+            path: str = "media",
+            cancel: threading.Event | None = None) -> tuple[list[str], list[str]]:
     """返回 (推文 ID 列表, 原图地址列表)，都是新→旧顺序。max_ids=0 表示不限。
 
     path="media" 收视频推文；path="" 走主页时间线收图片（`/media` 不含纯图推文）。
     """
+    _check_cancel(cancel)
     exe = db.find_browser()
     if not exe:
         raise RuntimeError("未找到 Chrome / Edge")
@@ -148,7 +199,8 @@ def collect(user: str, cookie_path: str, proxy: str = "",
         idle = 0
         prev_h = 0
         for _ in range(max_rounds):
-            time.sleep(1.6)
+            _check_cancel(cancel)
+            _pause(1.6, cancel)
             try:
                 st = json.loads(str(_eval(cdp, JS_COLLECT) or "{}"))
             except ValueError:
@@ -184,16 +236,19 @@ def collect(user: str, cookie_path: str, proxy: str = "",
         db._cleanup(proc, profile)
 
 
-def download_images(urls: list[str], out_dir: Path, proxy: str = "") -> int:
+def download_images(urls: list[str], out_dir: Path, proxy: str = "",
+                    cancel: threading.Event | None = None) -> int:
     """顺序下载原图，写 `<dest>.part` 后原子改名；已存在跳过。返回成功数。"""
     import requests
 
+    _check_cancel(cancel)
     s = requests.Session()
     s.headers.update({"User-Agent": "Mozilla/5.0", "Referer": "https://x.com/"})
     if proxy:
         s.proxies = {"http": proxy, "https": proxy}
     ok = 0
     for n, url in enumerate(urls, 1):
+        _check_cancel(cancel)
         got = media_name(url)
         if not got:
             continue
@@ -211,6 +266,7 @@ def download_images(urls: list[str], out_dir: Path, proxy: str = "") -> int:
                     continue
                 with open(part, "wb") as f:
                     for chunk in r.iter_content(65536):
+                        _check_cancel(cancel)
                         f.write(chunk)
             part.replace(dest)
             print(f"  [{n}/{len(urls)}] {dest.name}  {dest.stat().st_size // 1024} KB")
@@ -223,62 +279,79 @@ def download_images(urls: list[str], out_dir: Path, proxy: str = "") -> int:
     return ok
 
 
+def process(user: str, out_dir: Path, cookie_path: str, proxy: str = "",
+            max_items: int = 0, videos_only: bool = False,
+            images_only: bool = False, ids_only: bool = False,
+            cancel: threading.Event | None = None) -> bool:
+    """下载 X 主页媒体；``out_dir`` 是最终保存目录。返回整批是否全部成功。"""
+    if videos_only and images_only:
+        raise ValueError("--videos-only 与 --images-only 不能同时使用")
+    if max_items < 0:
+        raise ValueError("--max 不能小于 0")
+
+    ids: list[str] = []
+    images: list[str] = []
+    if not images_only:
+        ids, _ = collect(user, cookie_path, proxy, max_items, path="media", cancel=cancel)
+    if not videos_only:
+        _, images = collect(user, cookie_path, proxy, path="", cancel=cancel)
+    print(f"  [*] {user}: {len(ids)} 条视频推文 / {len(images)} 张图")
+    if ids_only:
+        print("\n".join(ids))
+        return True
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if not videos_only and images:
+        print(f"\n=== 图片 {len(images)} 张 ===")
+        n_img = download_images(images, out_dir, proxy, cancel=cancel)
+    else:
+        n_img = 0
+
+    if not images_only and ids:
+        import twitter
+        print(f"\n=== 视频 {len(ids)} 条 ===")
+        n_vid = 0
+        for n, tid in enumerate(ids, 1):
+            _check_cancel(cancel)
+            print(f"\n[{n}/{len(ids)}] {tid}")
+            if twitter.process(f"https://x.com/{user}/status/{tid}", out_dir,
+                               cookie_path=cookie_path, proxy=proxy):
+                n_vid += 1
+            if n < len(ids):
+                _pause(2, cancel)
+    else:
+        n_vid = 0
+
+    print(f"\n完成：图 {n_img}/{len(images)}，视频 {n_vid}/{len(ids)} → {out_dir}")
+    return n_img == len(images) and n_vid == len(ids)
+
+
 def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="X 用户主页批量下载（视频 + 原图）")
     ap.add_argument("input", help="主页链接、@用户名或用户名")
     ap.add_argument("-o", "--output", default=None, help="保存目录（默认 script/downloads/<用户名>）")
     ap.add_argument("-c", "--cookie", default="twitter_cookies.txt", help="Cookie 文件")
     ap.add_argument("--proxy", default="http://127.0.0.1:7890", help="代理（默认本机 7890）")
-    ap.add_argument("--max", type=int, default=0, help="最多处理 N 条推文（0=全部）")
-    ap.add_argument("--videos-only", action="store_true", help="只下视频")
-    ap.add_argument("--images-only", action="store_true", help="只下图")
+    ap.add_argument("--max", type=int, default=0, help="最多处理 N 条视频推文（0=不限）")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--videos-only", action="store_true", help="只下视频")
+    mode.add_argument("--images-only", action="store_true", help="只下图")
     ap.add_argument("--ids-only", action="store_true", help="只打印推文 ID 与图片数，不下载")
     args = ap.parse_args()
 
-    sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        user = profile_user(args.input)
+        if args.max < 0:
+            raise ValueError("--max 不能小于 0")
+    except ValueError as e:
+        ap.error(str(e))
     base = Path(args.cookie)
     if not base.is_absolute():
         base = Path(__file__).resolve().parent / base
-    user = args.input.rstrip("/").split("/")[-1].lstrip("@")
-    if "x.com" in user or "twitter.com" in user:
-        user = user.split("/")[0]
-
-    ids: list[str] = []
-    images: list[str] = []
-    if not args.images_only:
-        ids, _ = collect(user, str(base), args.proxy, args.max, path="media")
-    if not args.videos_only:
-        _, images = collect(user, str(base), args.proxy, path="")
-    print(f"  [*] {user}: {len(ids)} 条视频推文 / {len(images)} 张图")
-    if args.ids_only:
-        print("\n".join(ids))
-        sys.exit(0)
-
     out = Path(args.output) if args.output else Path(__file__).resolve().parent / "downloads" / user
-    out.mkdir(parents=True, exist_ok=True)
-
-    if not args.videos_only and images:
-        print(f"\n=== 图片 {len(images)} 张 ===")
-        n_img = download_images(images, out, args.proxy)
-    else:
-        n_img = 0
-
-    if not args.images_only and ids:
-        import twitter
-        print(f"\n=== 视频 {len(ids)} 条 ===")
-        n_vid = 0
-        for n, tid in enumerate(ids, 1):
-            print(f"\n[{n}/{len(ids)}] {tid}")
-            if twitter.process(f"https://x.com/{user}/status/{tid}", out,
-                               cookie_path=str(base), proxy=args.proxy):
-                n_vid += 1
-            time.sleep(2)
-    else:
-        n_vid = 0
-
-    print(f"\n完成：图 {n_img}/{len(images)}，视频 {n_vid}/{len(ids)} → {out}")
-    ok = ((n_img == len(images) or args.videos_only)
-          and (n_vid == len(ids) or args.images_only))
+    ok = process(user, out, str(base), args.proxy, args.max,
+                 args.videos_only, args.images_only, args.ids_only)
     sys.exit(0 if ok else 1)
 
 

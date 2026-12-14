@@ -1,6 +1,6 @@
 # multiplatform-downloader · 多平台无水印下载器
 
-粘贴分享链接，一键下载**抖音 / 小红书**的**无水印图集原图、实况动图、无水印视频**（小红书视频若走网页流可能带小红书号水印）、**B站视频**（BV 号 / av 号 / b23.tv，自动合并画质 + 音轨）、**YouTube 视频**（单条 / 播放列表，自动合并音视频），以及 **X (Twitter)** 的无水印**单条推文**、**Instagram** 的无水印**帖子 / Reels**。七个平台一个窗口搞定。
+粘贴分享链接，一键下载**抖音 / 小红书**的**无水印图集原图、实况动图、无水印视频**（小红书视频若走网页流可能带小红书号水印）、**B站视频**（BV 号 / av 号 / b23.tv，自动合并画质 + 音轨）、**YouTube 视频**（单条 / 播放列表，自动合并音视频），以及 **X (Twitter)** 的无水印**单条推文与用户主页媒体批量**、**Instagram** 的无水印**帖子 / Reels**。六个平台一个窗口搞定。
 
 > 纯个人工具，仅供**个人归档学习**，尊重创作者版权，请勿二次传播无水印内容。
 
@@ -23,7 +23,7 @@
 | 小红书 | 图文无水印原图、动图 mp4、视频（网页流可能带小红书号水印） | 建议（匿名可能被风控） |
 | B站 | 视频 + 音轨自动合并（优先 H.264），裸 BV 号直接粘贴 | ❌ 不登录也能下到 1080P；**4K / 1080P60 需大会员 Cookie** |
 | YouTube | 单条视频 / Shorts / 播放列表，优先 H.264 mp4 并自动合并音轨 | ❌ 公开视频不需要（会员/年龄限制才要） |
-| X (Twitter) | 单条推文（视频 / 图片），天然无水印 | 建议（匿名可能被登录墙挡住） |
+| X (Twitter) | 单条推文（视频 / 图片）及用户主页批量（视频 / 原图，可只下某类）；天然无水印 | 单条建议（匿名可能被登录墙挡住）；主页批量必需 |
 | Instagram | 帖子图集 / Reels，天然无水印（用户主页批量暂不可用） | 建议（匿名大概率失败） |
 
 - ✅ **智能识别链接**：粘贴整段分享文案也能自动提取链接，自动分流到对应平台
@@ -204,11 +204,12 @@ pip install requests yt-dlp curl_cffi
 
 ## 🐦 X / 📷 Instagram 下载
 
-- **X**：走 yt-dlp，支持**单条推文**（`/status/ID`）；**主页批量暂不支持**（yt-dlp 无 X 用户主页提取器）。媒体是原始 CDN 直链，**天然无水印**。
+- **X**：单条推文（`/status/ID`）走 yt-dlp；**用户主页批量**在 GUI 直接粘贴 `x.com/<用户名>`，支持只下视频 / 只下图片和视频上限，保存到 `<保存目录>/<用户名>/`，需要 `twitter_cookies.txt` 与代理。媒体是原始 CDN 直链，**天然无水印**。
 - **Instagram**：自研私有 API（curl_cffi 伪装 Chrome TLS），支持**单条**（帖子 / Reels）；图集 / 轮播**全媒体提取**（图片 + 视频一次全下）。⚠️ **用户主页批量当前不可用**（IG 把 `web_profile_info` 接口限流成 429，2026-10 实测），程序会明确提示。
 
 ```bash
 .venv\Scripts\python.exe twitter.py "https://x.com/<user>/status/<id 隐去>"            # X 单条推文
+.venv\Scripts\python.exe x_profile.py "https://x.com/<用户名>" --videos-only          # X 主页批量（需 Cookie；可改 --images-only）
 .venv\Scripts\python.exe instagram.py "https://www.instagram.com/<id 隐去>/" # 帖子（图集全提取）
 .venv\Scripts\python.exe instagram.py "https://www.instagram.com/<id 隐去>/"    # Reels
 .venv\Scripts\python.exe instagram.py "https://www.instagram.com/user/" --max 10  # 主页批量（当前不可用：IG 限流 429）

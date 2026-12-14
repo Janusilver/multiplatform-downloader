@@ -1,6 +1,6 @@
 # multiplatform-downloader · Multi-Platform Watermark-Free Downloader
 
-Paste a share link and download **watermark-free albums/images, Live Photos (still + motion mp4), and videos** from **Douyin / Xiaohongshu (RedNote)**, **Bilibili videos** (BV/av numbers, b23.tv, auto-merged best quality + audio), **YouTube videos** (single video / playlist, auto-merged audio), **X (Twitter)** watermark-free single tweets, and **Instagram** watermark-free posts / Reels. Six platforms, one window.
+Paste a share link and download **watermark-free albums/images, Live Photos (still + motion mp4), and videos** from **Douyin / Xiaohongshu (RedNote)**, **Bilibili videos** (BV/av numbers, b23.tv, auto-merged best quality + audio), **YouTube videos** (single video / playlist, auto-merged audio), **X (Twitter)** watermark-free single tweets and user-profile media batches, and **Instagram** watermark-free posts / Reels. Six platforms, one window.
 
 > A personal tool for **personal archiving & learning**. Respect creators' copyright — do not redistribute watermark-free content.
 
@@ -23,7 +23,7 @@ Paste a share link and download **watermark-free albums/images, Live Photos (sti
 | Xiaohongshu | Watermark-free images, Live Photo mp4, videos (web streams may carry a 小红书号 watermark) | recommended (anonymous may be risk-blocked) |
 | Bilibili | Video + audio auto-merged (H.264 preferred); bare BV number accepted | ❌ 1080P works without cookies; **4K / 1080P60 needs a Premium account cookie** |
 | YouTube | Single video / Shorts / playlists; H.264 mp4 preferred, audio auto-merged | ❌ none for public videos (only members/age-restricted) |
-| X (Twitter) | Single tweets (videos/images); naturally watermark-free | recommended (anonymous may hit the login wall) |
+| X (Twitter) | Single tweets (videos/images) and user-profile batches (videos / original images, with mode filters); naturally watermark-free | recommended for single tweets; required for profile batches |
 | Instagram | Post albums / Reels; naturally watermark-free (user-profile batches currently unavailable) | recommended (anonymous usually fails) |
 
 - ✅ **Smart link detection**: paste whole share text; links are extracted and routed to the right platform automatically
@@ -201,11 +201,12 @@ Quality prefers **H.264 + m4a** (best compatibility, usually up to 1080p) and me
 
 ## 🐦 X / 📷 Instagram
 
-- **X**: via yt-dlp, supports **single tweets** (`/status/ID`); **user-profile batches are not supported** (yt-dlp has no X profile extractor). Media are original CDN links, **naturally watermark-free**.
+- **X**: single tweets (`/status/ID`) use yt-dlp; **user-profile batches** work in the GUI by pasting `x.com/<username>`, with video-only / images-only and video-limit options; files go to `<output folder>/<username>/` and require `twitter_cookies.txt` plus a proxy. Media are original CDN links, **naturally watermark-free**.
 - **Instagram**: self-built private API (curl_cffi Chrome TLS impersonation), supports **single items** (posts / Reels); albums / carousels **extract all media** (images + videos at once). ⚠️ **User-profile batch download is currently unavailable** (Instagram rate-limits the `web_profile_info` endpoint with 429, measured 2026-10); the tool prints a clear message.
 
 ```bash
 .venv\Scripts\python.exe twitter.py "https://x.com/<user>/status/<id 隐去>"            # X single tweet
+.venv\Scripts\python.exe x_profile.py "https://x.com/jack" --videos-only              # X profile batch (needs cookie; or --images-only)
 .venv\Scripts\python.exe instagram.py "https://www.instagram.com/<id 隐去>/" # post (full album)
 .venv\Scripts\python.exe instagram.py "https://www.instagram.com/<id 隐去>/"    # Reels
 .venv\Scripts\python.exe instagram.py "https://www.instagram.com/user/" --max 10  # profile batch (currently unavailable: IG 429)
