@@ -80,7 +80,7 @@ PLATFORM_HINTS = {
     "xhs": "建议导出 Cookie（匿名易被风控），视频可能带小红书号水印",
     "bili": "不登录最高 1080P，4K / 1080P60 需大会员 Cookie",
     "youtube": "国内网络需要代理（海外可直连）；公开视频不需要 Cookie",
-    "twitter": "仅支持单条推文（/status/…），主页批量不支持；国内网络需要代理",
+    "twitter": "单条推文直接下载；用户主页批量下载其视频与图片；国内网络通常需要代理",
     "instagram": "需要登录 Cookie；国内网络还需要代理；用户主页批量不支持",
 }
 
@@ -174,7 +174,7 @@ NOTES = (
     "4) B站：无 Cookie 最高 1080P；4K / 1080P60 需大会员 Cookie。\n"
     "5) YouTube：国内网络需要代理（海外可直连）；不要导 Cookie —— 登录态会触发 SABR-only，"
     "只下发图片流导致下载失败，公开视频本来就不需要 Cookie。\n"
-    "6) X 仅支持单条推文；Instagram 需 Cookie，国内网络还需要代理；两者主页批量都不支持。\n"
+    "6) X 支持单条推文和用户主页批量（主页需要 Cookie）；Instagram 需 Cookie，国内网络还需要代理；Instagram 主页批量暂不支持。\n"
     "7) 同名文件已存在会自动跳过；下载历史最多保留 200 条。"
 )
 OUT_DIR = BASE / "downloads"
@@ -343,8 +343,8 @@ class App:
         self.out_dir = OUT_DIR
         self.history = load_history()
         root.title(f"抖音 / 小红书 / B站 / YouTube / X / Instagram 下载器 v{APP_VERSION}")
-        root.geometry("580x600")
-        root.minsize(480, 440)
+        root.geometry("580x640")
+        root.minsize(480, 480)
 
         tk.Label(root, text="粘贴抖音 / 小红书 / B站 / YouTube / X / Instagram 分享链接（支持多行批量）：").pack(anchor="w", padx=10, pady=(10, 2))
         self.clip_bar = tk.Frame(root, bg="#fff3cd", cursor="hand2")   # 剪贴板识别提示条（初始隐藏）
@@ -389,6 +389,21 @@ class App:
             yrow, text="YouTube：下载整个播放列表（默认单条）",
             variable=self.yt_playlist_var).pack(side="left")
 
+        xrow = ttk.Frame(root)
+        xrow.pack(fill="x", padx=10, pady=(2, 0))
+        tk.Label(xrow, text="X 主页批量：").pack(side="left")
+        self.x_videos_var = tk.BooleanVar(value=False)
+        self.x_images_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(xrow, text="只下视频", variable=self.x_videos_var,
+                        command=self._x_only_videos).pack(side="left")
+        ttk.Checkbutton(xrow, text="只下图片", variable=self.x_images_var,
+                        command=self._x_only_images).pack(side="left")
+        tk.Label(xrow, text="  视频上限").pack(side="left")
+        self.x_max_var = tk.StringVar(value="0")
+        ttk.Spinbox(xrow, from_=0, to=9999, width=5,
+                    textvariable=self.x_max_var).pack(side="left")
+        tk.Label(xrow, text="（0=不限）", fg="#666").pack(side="left")
+
         drow = ttk.Frame(root)
         drow.pack(fill="x", padx=10)
         ttk.Button(drow, text="历史", width=6,
@@ -424,6 +439,14 @@ class App:
         root.after(500, self._poll_clipboard)
 
     # ---------- 保存目录 ----------
+    def _x_only_videos(self) -> None:
+        if self.x_videos_var.get():
+            self.x_images_var.set(False)
+
+    def _x_only_images(self) -> None:
+        if self.x_images_var.get():
+            self.x_videos_var.set(False)
+
     def _tooltip(self, widget: tk.Widget, text: str) -> None:
         """悬停提示：无边框置顶小窗，用于显示缩写路径的完整值。"""
         tip = None
@@ -609,6 +632,16 @@ class App:
         elif p == "xhs":
             status = "（Cookie 已就绪）" if XHS_COOKIE_PATH.exists() else "（Cookie 缺失）"
         elif p == "twitter":
+            try:
+                import twitter
+                is_profile = twitter.is_profile(found[0][1])
+            except Exception:
+                is_profile = False
+            if is_profile:
+                status = ("（Cookie 已就绪）" if TW_COOKIE_PATH.exists()
+                          else "（Cookie 缺失：把 twitter_cookies.txt 放到程序旁）")
+                self.hint_var.set(f"X 主页批量：{status}；默认下载视频和图片，可用下方选项筛选。")
+                return
             status = "（Cookie 已就绪）" if TW_COOKIE_PATH.exists() else "（Cookie 缺失，匿名可能被登录墙挡）"
         elif p == "instagram":
             status = "（Cookie 已就绪）" if IG_COOKIE_PATH.exists() else "（Cookie 缺失）"
@@ -654,7 +687,7 @@ class App:
         if _ffmpeg_location() is None:      # 与下载路径用同一个解析函数，exe 里指向 _MEIPASS/ffmpeg
             self._post("[!] 未找到 ffmpeg：B站 / YouTube 无法合并音视频（源码运行需自备；exe 版已内置）。")
         if not (COOKIE_PATH.exists() and XHS_COOKIE_PATH.exists()):
-            self._post("    缺 Cookie 时先装浏览器扩展导出（支持三平台）：")
+            self._post("    缺 Cookie 时先装浏览器扩展导出（支持六平台）：")
             self._post("    1. 压缩包内含 extensions\\cookie-export 文件夹")
             self._post("    2. Edge 打开 edge://extensions/ → 左下角「开发人员模式」")
             self._post("       （Chrome 用 chrome://extensions/）")
@@ -895,6 +928,27 @@ class App:
             return False
         cookie = str(TW_COOKIE_PATH) if TW_COOKIE_PATH.exists() else ""
         proxy = self.proxy_var.get().strip()
+        if twitter.is_profile(url):
+            try:
+                import x_profile
+            except ImportError as e:
+                self._post(f"  [!] X 主页批量模块缺失：{e}")
+                return False
+            if not cookie:
+                self._post("  [!] X 主页批量需要 twitter_cookies.txt；单条推文可匿名尝试")
+                return False
+            try:
+                user = x_profile.profile_user(url)
+                raw_max = self.x_max_var.get().strip() or "0"
+                max_items = int(raw_max)
+                if max_items < 0:
+                    raise ValueError
+            except ValueError:
+                self._post("  [!] X 主页视频上限需为 0 或正整数；主页链接需有效")
+                return False
+            return x_profile.process(
+                user, self.out_dir / user, cookie, proxy=proxy, max_items=max_items,
+                videos_only=self.x_videos_var.get(), images_only=self.x_images_var.get())
         return twitter.process(url, self.out_dir, cookie_path=cookie, proxy=proxy)
 
     def _run_youtube(self, url: str) -> bool:
