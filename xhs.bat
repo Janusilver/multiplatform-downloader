@@ -1,4 +1,5 @@
 @echo off
+rem Windows launcher: calls xhs.py in this folder; see README for setup.
 chcp 65001 >nul
 set PYTHONUTF8=1
 cd /d %~dp0
