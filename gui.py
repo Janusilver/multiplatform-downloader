@@ -16,7 +16,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 import tkinter as tk
 import webbrowser
 from datetime import datetime
@@ -24,11 +23,10 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 import douyin
+import cookie_health
+import updater
 
 APP_VERSION = "1.6.6"
-UPDATE_URL = "https://api.github.com/repos/Janusilver/multiplatform-downloader/releases/latest"
-PROXY_FALLBACK = {"http": "http://127.0.0.1:7890",
-                  "https": "http://127.0.0.1:7890"}
 
 BILI_RE = re.compile(
     r"(?:https?://(?:www\.)?bilibili\.com/[^?\s]+"
@@ -37,6 +35,11 @@ BILI_RE = re.compile(
     r"|av\d+)"
 )
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+TASK_WAIT = "等待"
+TASK_RUN = "进行中"
+TASK_OK = "成功"
+TASK_FAIL = "失败"
+TASK_CANCEL = "已取消"
 
 if getattr(sys, "frozen", False):              # 打包后：exe 所在目录 + PyInstaller 解压目录
     BASE = Path(sys.executable).resolve().parent
@@ -69,6 +72,10 @@ TW_COOKIE_PATH = _find_cookie("twitter_cookies.txt")
 IG_COOKIE_PATH = _find_cookie("instagram_cookies.txt")
 YT_COOKIE_PATH = _find_cookie("youtube_cookies.txt")
 BILI_COOKIE_PATH = _find_cookie("bilibili_cookies.txt")
+COOKIE_PATHS = {
+    "douyin": COOKIE_PATH, "xhs": XHS_COOKIE_PATH, "bili": BILI_COOKIE_PATH,
+    "youtube": YT_COOKIE_PATH, "twitter": TW_COOKIE_PATH, "instagram": IG_COOKIE_PATH,
+}
 
 # ---- 用户向提示（只说「该做什么」，原理写在 README / AGENTS）----
 PLATFORM_NAMES = {
@@ -212,22 +219,10 @@ def save_history(history: list[dict]) -> None:
 def latest_release() -> tuple[str, str] | None:
     """查 GitHub 最新 Release，返回 (版本号, 下载页URL)；网络失败返回 None。"""
     try:
-        from curl_cffi import requests as cr
-    except ImportError:
+        info = updater.fetch_latest()
+        return (info.tag, info.page_url) if info else None
+    except Exception:
         return None
-    for proxies in (None, PROXY_FALLBACK):
-        try:
-            r = cr.get(UPDATE_URL, impersonate="chrome", timeout=8,
-                       headers={"User-Agent": "Mozilla/5.0",
-                                "Accept": "application/vnd.github+json"},
-                       proxies=proxies)
-            j = r.json()
-            tag = str(j.get("tag_name") or "").lstrip("v")
-            if tag and j.get("html_url"):
-                return tag, j["html_url"]
-        except Exception:
-            continue
-    return None
 
 
 def version_gt(a: str, b: str) -> bool:
@@ -313,6 +308,29 @@ def classify_all(text: str) -> list[tuple[str, str]]:
     return out
 
 
+def build_tasks(text: str) -> list[dict]:
+    """把输入框文本按非空行拆成可显示/可重试的任务；识别在进线程前完成。"""
+    tasks = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        platform, url = classify(line)
+        tasks.append({
+            "text": line,
+            "platform": platform,
+            "url": url,
+            "status": TASK_WAIT if platform else TASK_FAIL,
+            "error": None if platform else "无法识别链接",
+        })
+    return tasks
+
+
+def tasks_to_retry(tasks: list[dict]) -> list[str]:
+    """只返回失败或取消的原始输入行，不重跑已成功的任务。"""
+    return [t["text"] for t in tasks if t["status"] in (TASK_FAIL, TASK_CANCEL)]
+
+
 class _QueueWriter:
     """把 print 输出重定向进 GUI 日志队列（douyin.py 内部大量 print 用）。"""
 
@@ -340,11 +358,15 @@ class App:
         self.root = root
         self.q: queue.Queue = queue.Queue()
         self._last_pct = ""
+        self.tasks: list[dict] = []
+        self._running = False
+        self._cancel_event = threading.Event()
+        self._updating = False
         self.out_dir = OUT_DIR
         self.history = load_history()
         root.title(f"抖音 / 小红书 / B站 / YouTube / X / Instagram 下载器 v{APP_VERSION}")
-        root.geometry("580x640")
-        root.minsize(480, 480)
+        root.geometry("620x760")
+        root.minsize(540, 560)
 
         tk.Label(root, text="粘贴抖音 / 小红书 / B站 / YouTube / X / Instagram 分享链接（支持多行批量）：").pack(anchor="w", padx=10, pady=(10, 2))
         self.clip_bar = tk.Frame(root, bg="#fff3cd", cursor="hand2")   # 剪贴板识别提示条（初始隐藏）
@@ -404,6 +426,40 @@ class App:
                     textvariable=self.x_max_var).pack(side="left")
         tk.Label(xrow, text="（0=不限）", fg="#666").pack(side="left")
 
+        qbar = ttk.Frame(root)
+        qbar.pack(fill="x", padx=10, pady=(6, 0))
+        self.summary_var = tk.StringVar(value="任务：等待开始")
+        tk.Label(qbar, textvariable=self.summary_var, anchor="w").pack(side="left", fill="x", expand=True)
+        self.retry_btn = ttk.Button(qbar, text="重试未完成", width=11, state="disabled",
+                                    command=self.retry_unfinished)
+        self.retry_btn.pack(side="right", padx=(4, 0))
+        self.cancel_btn = ttk.Button(qbar, text="取消", width=6, state="disabled",
+                                     command=self.cancel)
+        self.cancel_btn.pack(side="right")
+
+        self.progress_var = tk.DoubleVar(value=0.0)
+        ttk.Progressbar(root, variable=self.progress_var, maximum=100.0).pack(
+            fill="x", padx=10, pady=(3, 2))
+
+        tasks_box = ttk.Frame(root)
+        tasks_box.pack(fill="x", padx=10)
+        cols = ("no", "status", "platform", "text")
+        self.task_tree = ttk.Treeview(tasks_box, columns=cols, show="headings",
+                                      height=4, selectmode="none")
+        for col, label, width, stretch in (
+            ("no", "#", 34, False), ("status", "状态", 68, False),
+            ("platform", "平台", 78, False), ("text", "链接", 380, True),
+        ):
+            self.task_tree.heading(col, text=label)
+            self.task_tree.column(col, width=width, minwidth=width, anchor="w", stretch=stretch)
+        tsb = ttk.Scrollbar(tasks_box, command=self.task_tree.yview)
+        self.task_tree.configure(yscrollcommand=tsb.set)
+        tsb.pack(side="right", fill="y")
+        self.task_tree.pack(side="left", fill="x", expand=True)
+        self.task_tree.tag_configure("running", foreground="#0b63ce")
+        self.task_tree.tag_configure("ok", foreground="#1a7f37")
+        self.task_tree.tag_configure("failed", foreground="#b42318")
+
         drow = ttk.Frame(root)
         drow.pack(fill="x", padx=10)
         ttk.Button(drow, text="历史", width=6,
@@ -425,7 +481,7 @@ class App:
 
         logbox = ttk.Frame(root)
         logbox.pack(fill="both", expand=True, padx=10, pady=(4, 10))
-        self.log = tk.Text(logbox, height=18, state="disabled", font=("Consolas", 9))
+        self.log = tk.Text(logbox, height=10, state="disabled", font=("Consolas", 9))
         lsb = ttk.Scrollbar(logbox, command=self.log.yview)
         self.log.configure(yscrollcommand=lsb.set)
         lsb.pack(side="right", fill="y")
@@ -446,6 +502,87 @@ class App:
     def _x_only_images(self) -> None:
         if self.x_images_var.get():
             self.x_videos_var.set(False)
+
+    # ---------- 批量任务状态 ----------
+    def _task_values(self, i: int, task: dict) -> tuple[str, ...]:
+        platform = PLATFORM_NAMES.get(task["platform"] or "", "未识别")
+        return (str(i + 1), task["status"], platform, task["text"][:90])
+
+    def _update_task_summary(self) -> None:
+        total = len(self.tasks)
+        counts = {s: 0 for s in (TASK_OK, TASK_FAIL, TASK_CANCEL, TASK_RUN, TASK_WAIT)}
+        for task in self.tasks:
+            counts[task["status"]] = counts.get(task["status"], 0) + 1
+        finished = counts[TASK_OK] + counts[TASK_FAIL] + counts[TASK_CANCEL]
+        if total:
+            text = f"任务：已处理 {finished}/{total} · 成功 {counts[TASK_OK]} · 失败 {counts[TASK_FAIL]}"
+            if counts[TASK_CANCEL]:
+                text += f" · 已取消 {counts[TASK_CANCEL]}"
+            if self._running and not self._cancel_event.is_set():
+                text = "下载中 · " + text
+            self.progress_var.set(finished / total * 100)
+        else:
+            text = "任务：等待开始"
+            self.progress_var.set(0)
+        self.summary_var.set(text)
+        can_retry = (not self._running) and (counts[TASK_FAIL] + counts[TASK_CANCEL] > 0)
+        self.retry_btn.configure(state="normal" if can_retry else "disabled")
+
+    def _set_task_status(self, idx: int, status: str, error: str | None = None) -> None:
+        if not (0 <= idx < len(self.tasks)):
+            return
+        task = self.tasks[idx]
+        task["status"] = status
+        task["error"] = error
+        iid = str(idx)
+        if self.task_tree.exists(iid):
+            tag = {"running": "running", TASK_OK: "ok",
+                   TASK_FAIL: "failed", TASK_CANCEL: "failed"}.get(status, "")
+            self.task_tree.item(iid, values=self._task_values(idx, task), tags=(tag,) if tag else ())
+        self._update_task_summary()
+
+    def _show_tasks(self, tasks: list[dict]) -> None:
+        self.tasks = tasks
+        for iid in self.task_tree.get_children():
+            self.task_tree.delete(iid)
+        for i, task in enumerate(tasks):
+            tag = {"running": "running", TASK_OK: "ok",
+                   TASK_FAIL: "failed", TASK_CANCEL: "failed"}.get(task["status"], "")
+            self.task_tree.insert("", "end", iid=str(i), values=self._task_values(i, task),
+                                  tags=(tag,) if tag else ())
+        self._update_task_summary()
+
+    def _cancel_pending(self, tasks: list[dict], start: int) -> None:
+        for j in range(start, len(tasks)):
+            if tasks[j]["platform"]:
+                self.q.put(("task", (j, TASK_CANCEL, "用户取消")))
+
+    def cancel(self) -> None:
+        if not self._running or self._cancel_event.is_set():
+            return
+        self._cancel_event.set()
+        self.cancel_btn.configure(state="disabled")
+        self.summary_var.set("正在取消：等待当前任务结束…")
+        self._post("[*] 已请求取消：当前任务结束后不再开始下一条；支持中断的下载会立即停止。")
+
+    def retry_unfinished(self) -> None:
+        if self._running:
+            return
+        lines = tasks_to_retry(self.tasks)
+        if not lines:
+            return
+        self._post(f"[*] 只重试 {len(lines)} 个未完成任务")
+        self._begin_tasks(build_tasks("\n".join(lines)))
+
+    def _begin_tasks(self, tasks: list[dict]) -> None:
+        if self._running or not tasks:
+            return
+        self._running = True
+        self._cancel_event = threading.Event()
+        self._show_tasks(tasks)
+        self.btn.configure(state="disabled")
+        self.cancel_btn.configure(state="normal")
+        threading.Thread(target=self._run, args=(tasks, self._cancel_event), daemon=True).start()
 
     def _tooltip(self, widget: tk.Widget, text: str) -> None:
         """悬停提示：无边框置顶小窗，用于显示缩写路径的完整值。"""
@@ -486,28 +623,27 @@ class App:
             self._post(f"[*] 保存目录：{self.out_dir}")
 
     # ---------- 日志 ----------
-    def _env_status(self) -> list[tuple[str, bool, str]]:
-        """返回 [(项, 是否就绪, 处理建议)]，用于引导窗口；只检测、不猜。"""
-        rows: list[tuple[str, bool, str]] = []
-        rows.append(("抖音 Cookie（必需）", COOKIE_PATH.exists(),
-                     f"已就绪：{COOKIE_PATH}" if COOKIE_PATH.exists()
-                     else f"导出后放到：{BASE}\\douyin_cookies.txt"))
-        rows.append(("B站 Cookie（可选）", BILI_COOKIE_PATH.exists(),
-                     "已就绪，可选 4K / 1080P60" if BILI_COOKIE_PATH.exists()
-                     else f"不装也能下 1080P；要 4K 就放到：{BASE}\\bilibili_cookies.txt"))
+    def _env_status(self) -> list[tuple[str, bool | None, str]]:
+        """返回 [(项, True=就绪 / None=可选项或提醒 / False=缺失), 详情)]；只检测、不猜。"""
+        rows: list[tuple[str, bool | None, str]] = []
+        for key, spec in cookie_health.COOKIE_SPECS.items():
+            path = COOKIE_PATHS[key]
+            report = cookie_health.check_cookie(path, key)
+            state = True if report.level == "ok" else (False if report.level == "bad" else None)
+            rows.append((spec["label"], state, f"{report.detail}（{path}）"))
         try:
             import douyin_browser
             has_browser = douyin_browser.find_browser() is not None
         except Exception:
             has_browser = True
-        rows.append(("Chrome / Edge（抖音解析用）", has_browser,
+        rows.append(("Chrome / Edge（抖音、X 主页用）", has_browser,
                      "已检测到浏览器" if has_browser
                      else "装 Chrome 或 Edge 任一个即可，不需要本程序自带的"))
         ff = _ffmpeg_location()
         rows.append(("ffmpeg（B站/YouTube 合并用）", ff is not None,
                      f"已找到：{ff}" if ff else "exe 版已内置；源码运行需自备 ffmpeg 放 ffmpeg 目录"))
         proxy = douyin.detect_system_proxy()
-        rows.append(("系统代理（YouTube/X/IG 用）", bool(proxy),
+        rows.append(("系统代理（YouTube/X/IG 用）", True if proxy else None,
                      f"已检测到：{proxy}" if proxy
                      else "国内网络下 YouTube / X / Instagram 需要代理；海外可直连"))
         return rows
@@ -531,11 +667,12 @@ class App:
         """首次运行引导：一句话说清缺什么、点哪个按钮补上。"""
         win = tk.Toplevel(self.root)
         win.title("首次使用引导")
-        win.geometry("620x480")
+        win.geometry("740x620")
         win.transient(self.root)
         tk.Label(win, text=("先补两样东西：① 导出 Cookie 的扩展  ② 各平台 Cookie；"
-                            "其余（浏览器 / ffmpeg / 代理）程序会自动检测。"),
-                 wraplength=490, justify="left", anchor="w").pack(fill="x", padx=12, pady=(12, 6))
+                            "其余（浏览器 / ffmpeg / 代理）程序会自动检测。"
+                            "⚠️ 表示可选、将过期或文件不完整；❌ 表示必需项缺失或已过期。"),
+                 wraplength=690, justify="left", anchor="w").pack(fill="x", padx=12, pady=(12, 6))
 
         box = tk.Frame(win)
         box.pack(fill="both", expand=True, padx=12)
@@ -546,11 +683,13 @@ class App:
             for name, ok, detail in self._env_status():
                 row = tk.Frame(box)
                 row.pack(fill="x", pady=1)
-                tk.Label(row, text=("✅" if ok else "❌"), width=2).pack(side="left", anchor="n")
-                tk.Label(row, text=name, anchor="w", width=22,
-                         fg="#1a7f37" if ok else "#b42318").pack(side="left", anchor="n")
+                icon = "✅" if ok is True else ("⚠️" if ok is None else "❌")
+                color = "#1a7f37" if ok is True else ("#8a5a00" if ok is None else "#b42318")
+                tk.Label(row, text=icon, width=2).pack(side="left", anchor="n")
+                tk.Label(row, text=name, anchor="w", width=27,
+                         fg=color).pack(side="left", anchor="n")
                 tk.Label(row, text=detail, anchor="w", justify="left",
-                         wraplength=310, fg="#666").pack(side="left", fill="x", expand=True)
+                         wraplength=390, fg="#666").pack(side="left", fill="x", expand=True)
 
         def do_install() -> None:
             dst = install_extension()
@@ -571,10 +710,21 @@ class App:
                 parent=win)
             render()
 
+        def open_refresh_sites() -> None:
+            keys = [key for key, path in COOKIE_PATHS.items()
+                    if cookie_health.check_cookie(path, key).level in ("bad", "warn")]
+            if not keys:
+                messagebox.showinfo("Cookie 状态", "当前没有检测到已过期、缺失或不完整的登录 Cookie。", parent=win)
+                return
+            for key in keys:
+                webbrowser.open(cookie_health.COOKIE_SPECS[key]["site"])
+            self._post("[*] 已打开需要重新导出 Cookie 的网站；登录后点扩展导出并覆盖旧文件，再按「重新检测」。")
+
         btns = tk.Frame(win)
         btns.pack(fill="x", padx=12, pady=10)
         ttk.Button(btns, text="安装扩展（复制并打开目录）", command=do_install).pack(side="left")
         ttk.Button(btns, text="重新检测", command=render).pack(side="left", padx=6)
+        ttk.Button(btns, text="打开需重导出的网站", command=open_refresh_sites).pack(side="left")
         ttk.Button(btns, text="说明", command=self.show_notes).pack(side="left")
         ttk.Button(btns, text="打开程序目录", command=lambda: open_path(BASE)).pack(side="left", padx=6)
 
@@ -592,7 +742,7 @@ class App:
         st = load_state()
         if st.get("onboarded"):
             return
-        missing = [name for name, ok, _ in self._env_status() if not ok]
+        missing = [name for name, ok, _ in self._env_status() if ok is False]
         if missing:
             self._post(f"[*] 首次使用：还有 {len(missing)} 项没就绪，已打开引导窗口。")
             self.show_guide(first_run=True)
@@ -623,28 +773,63 @@ class App:
         p = platforms[0]
         name = PLATFORM_NAMES.get(p, p)
         status = ""
+        def cookie_state(key: str) -> str:
+            return cookie_health.check_cookie(COOKIE_PATHS[key], key).level
+
         if p == "douyin":
-            status = ("（Cookie 已就绪）" if COOKIE_PATH.exists()
-                      else f"（Cookie 缺失：把 douyin_cookies.txt 放到 {BASE}）")
+            state = cookie_state("douyin")
+            if state == "ok":
+                status = "（Cookie 已就绪）"
+            elif state == "warn":
+                status = "（Cookie 可能过期或不完整，建议重新导出）"
+            else:
+                status = f"（Cookie 缺失或已过期：把 douyin_cookies.txt 放到 {BASE}）"
         elif p == "bili":
-            status = ("（大会员 Cookie 已就绪，可选 4K）" if BILI_COOKIE_PATH.exists()
-                      else f"（无 Cookie，最高 1080P；把 bilibili_cookies.txt 放到 {BASE}）")
+            state = cookie_state("bili")
+            if state == "ok":
+                status = "（Cookie 状态正常，可选 4K）"
+            elif state == "warn":
+                status = "（Cookie 可能过期或不完整，4K 可能不可用；建议重新导出）"
+            else:
+                status = f"（无 Cookie，最高 1080P；把 bilibili_cookies.txt 放到 {BASE}）"
         elif p == "xhs":
-            status = "（Cookie 已就绪）" if XHS_COOKIE_PATH.exists() else "（Cookie 缺失）"
+            state = cookie_state("xhs")
+            if state == "ok":
+                status = "（Cookie 已就绪）"
+            elif state in ("warn", "bad"):
+                status = "（Cookie 可能已过期或不完整，建议重新导出）"
+            else:
+                status = "（Cookie 缺失，匿名可能被风控）"
         elif p == "twitter":
             try:
                 import twitter
                 is_profile = twitter.is_profile(found[0][1])
             except Exception:
                 is_profile = False
+            state = cookie_state("twitter")
             if is_profile:
-                status = ("（Cookie 已就绪）" if TW_COOKIE_PATH.exists()
-                          else "（Cookie 缺失：把 twitter_cookies.txt 放到程序旁）")
+                if state == "ok":
+                    status = "（Cookie 已就绪）"
+                elif state in ("warn", "bad"):
+                    status = "（Cookie 需重新导出：把 twitter_cookies.txt 放到程序旁）"
+                else:
+                    status = "（Cookie 缺失：把 twitter_cookies.txt 放到程序旁）"
                 self.hint_var.set(f"X 主页批量：{status}；默认下载视频和图片，可用下方选项筛选。")
                 return
-            status = "（Cookie 已就绪）" if TW_COOKIE_PATH.exists() else "（Cookie 缺失，匿名可能被登录墙挡）"
+            if state == "ok":
+                status = "（Cookie 已就绪）"
+            elif state in ("warn", "bad"):
+                status = "（Cookie 可能已过期，匿名可能被登录墙挡；建议重新导出）"
+            else:
+                status = "（Cookie 缺失，匿名可能被登录墙挡）"
         elif p == "instagram":
-            status = "（Cookie 已就绪）" if IG_COOKIE_PATH.exists() else "（Cookie 缺失）"
+            state = cookie_state("instagram")
+            if state == "ok":
+                status = "（Cookie 已就绪）"
+            elif state == "warn":
+                status = "（Cookie 可能已过期或不完整，建议重新导出）"
+            else:
+                status = "（Cookie 缺失或已过期）"
         elif p == "youtube" and YT_COOKIE_PATH.exists():
             status = "  ⚠️ 检测到 youtube_cookies.txt：登录态只下发图片流，建议移走"
         self.hint_var.set(f"{name}：{PLATFORM_HINTS.get(p, '')}{status}")
@@ -704,11 +889,82 @@ class App:
     def _check_update(self) -> None:
         """后台查最新 Release；有新版本时把提示放进队列，由主线程弹窗。"""
         try:
-            found = latest_release()
-            if found and version_gt(found[0], APP_VERSION):
-                self.q.put(("update", (found[0], found[1])))
+            info = updater.fetch_latest()
+            if info and version_gt(info.tag, APP_VERSION):
+                self.q.put(("update", info))
         except Exception:
             pass
+
+    def _offer_update(self, info) -> None:
+        """询问是否更新；只有带可校验 SHA-256 的正式 Release 才允许自动下载。"""
+        if not getattr(sys, "frozen", False):
+            if messagebox.askyesno(
+                    "发现新版本",
+                    f"本地版本 v{APP_VERSION}，GitHub 最新 v{info.tag}\n\n"
+                    "当前是源码运行，自动替换只用于发布版 exe。\n是否打开发布页查看更新？"):
+                webbrowser.open(info.page_url)
+            return
+        if not (info.asset_url and info.sha256):
+            if messagebox.askyesno(
+                    "发现新版本",
+                    f"本地版本 v{APP_VERSION}，GitHub 最新 v{info.tag}\n\n"
+                    "该 Release 没有提供可校验的 Windows 更新包，程序不会自动下载。\n"
+                    "是否打开发布页？"):
+                webbrowser.open(info.page_url)
+            return
+        if self._updating:
+            self._post("[*] 更新包正在下载或等待确认中…")
+            return
+        if not messagebox.askyesno(
+                "发现新版本",
+                f"本地版本 v{APP_VERSION}，GitHub 最新 v{info.tag}\n\n"
+                "新版提供 SHA-256 校验。是否现在后台下载？\n"
+                "下载并校验成功后，会再询问是否退出并自动替换重启。"):
+            return
+        self._updating = True
+        self._post(f"[*] 发现 v{info.tag}，开始下载更新包并校验 SHA-256…")
+        threading.Thread(target=self._download_update, args=(info,), daemon=True).start()
+
+    def _download_update(self, info) -> None:
+        try:
+            dest_dir = STATE_DIR / "updates"
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            last = [-1]
+
+            def progress(done: int, total: int) -> None:
+                if total > 0:
+                    step = min(10, done * 10 // total)
+                    if step > last[0]:
+                        last[0] = step
+                        self._post(f"[*] 更新包下载 {step * 10}%")
+
+            path = updater.download_verified(
+                info, dest_dir, proxy=self.proxy_var.get().strip() or None, progress=progress)
+            self.q.put(("update_ready", (info, str(path))))
+        except Exception as e:
+            self.q.put(("update_error", str(e)))
+
+    def _offer_install_update(self, info, path_str: str) -> None:
+        self._updating = False
+        if not getattr(sys, "frozen", False):
+            return
+        path = Path(path_str)
+        try:
+            if not path.exists() or updater.sha256_file(path).lower() != info.sha256.lower():
+                raise ValueError("更新包不存在或 SHA-256 不一致")
+        except Exception as e:
+            self._post(f"[!] 更新包校验失败：{e}")
+            messagebox.showwarning("更新失败", f"更新包校验失败：{e}")
+            return
+        target = Path(sys.executable).resolve()
+        self._post(f"[OK] 更新包已校验：{path}")
+        self._post(f"    请关闭本程序后，把它复制到 {target.parent} 替换 {target.name}，再手动打开。")
+        open_path(path.parent)
+        messagebox.showinfo(
+            "更新包已下载并校验",
+            f"新版 v{info.tag} 已下载并通过 SHA-256 校验：\n{path}\n\n"
+            f"本程序不会改动正在运行的 exe。请关闭程序后，把新文件复制到：\n{target.parent}\n"
+            f"替换 {target.name}，再手动打开。\n\n已为你打开下载文件所在目录。")
 
     # ---------- 下载历史 ----------
     def _add_history(self, platform: str, url: str, ok: bool) -> None:
@@ -767,17 +1023,23 @@ class App:
                     self.log.insert("end", msg + "\n")
                     self.log.see("end")
                     self.log.configure(state="disabled")
+                elif kind == "task":
+                    idx, status, error = msg
+                    self._set_task_status(idx, status, error)
                 elif kind == "done":
+                    self._running = False
                     self.btn.configure(state="normal")
+                    self.cancel_btn.configure(state="disabled")
+                    self._update_task_summary()
                 elif kind == "update":
-                    tag, url = msg
-                    if messagebox.askyesno(
-                            "发现新版本",
-                            f"本地版本 v{APP_VERSION}，GitHub 最新 v{tag}\n\n"
-                            "本地 exe 版本落后才会提示更新。\n"
-                            "若你刚改了代码，请先升版本号并重新打包，否则会重复提示。\n\n"
-                            "是否前往 GitHub 下载最新版？"):
-                        webbrowser.open(url)
+                    self._offer_update(msg)
+                elif kind == "update_ready":
+                    info, path = msg
+                    self._offer_install_update(info, path)
+                elif kind == "update_error":
+                    self._updating = False
+                    self._post(f"[!] 更新下载/校验失败：{msg}")
+                    messagebox.showwarning("更新失败", f"未替换当前版本：{msg}")
         except queue.Empty:
             pass
         self.root.after(100, self._drain)
@@ -817,27 +1079,43 @@ class App:
 
     # ---------- 下载 ----------
     def start(self) -> None:
+        if self._running:
+            return
         text = self.input.get("1.0", "end").strip()
         if not text:
             self._post("[!] 请先粘贴链接。")
             return
-        self.btn.configure(state="disabled")
-        threading.Thread(target=self._run, args=(text,), daemon=True).start()
+        tasks = build_tasks(text)
+        if not tasks:
+            self._post("[!] 请先粘贴链接。")
+            return
+        self._begin_tasks(tasks)
 
-    def _run(self, text: str) -> None:
+    def _run(self, tasks: list[dict], cancel_event: threading.Event) -> None:
         old = sys.stdout
-        sys.stdout = _QueueWriter(self.q)
-        sys.stdout.advised.clear()          # 新一轮下载，建议重新提示
+        writer = _QueueWriter(self.q)
+        sys.stdout = writer
+        writer.advised.clear()              # 新一轮下载，建议重新提示
+        total = len(tasks)
+        failed = 0
+        aborted = False
         try:
-            lines = [l.strip() for l in text.splitlines() if l.strip()]
-            fail = 0
-            for i, line in enumerate(lines):
-                self._post(f"\n[*] 处理：{line[:60]}")
-                platform, url = classify(line)
+            for i, task in enumerate(tasks):
+                line = task["text"]
+                platform, url = task["platform"], task["url"]
+                if cancel_event.is_set():
+                    self._cancel_pending(tasks, i)
+                    aborted = True
+                    break
                 if not platform:
-                    self._post("  [!] 无法识别链接")
-                    fail += 1
+                    self._post(f"\n[{i + 1}/{total}] 无法识别链接：{line[:60]}")
+                    failed += 1
                     continue
+                self.q.put(("task", (i, TASK_RUN, None)))
+                self._post(f"\n[{i + 1}/{total}] 处理：{line[:60]}")
+                ok = False
+                error = None
+                canceled = False
                 try:
                     if platform == "douyin":
                         ok = self._run_douyin(url)
@@ -851,16 +1129,37 @@ class App:
                         ok = self._run_youtube(url)
                     else:
                         ok = self._run_bili(url)
+                except InterruptedError as e:
+                    error = str(e) or "已取消"
+                    canceled = True
+                    self._post("  [*] 已取消当前任务")
                 except Exception as e:
                     self._post(f"  [!] 出错：{e}")
-                    ok = False
-                self._add_history(platform, url, ok)
-                if not ok:
-                    fail += 1
-                if i < len(lines) - 1:
-                    time.sleep(2)    # 多条链接间限速，避免背靠背打抖音 detail 触发风控(CLI main 同理)
-            if fail:
-                self._post(f"\n[!] {fail}/{len(lines)} 条失败，见上方出错信息")
+                    error = str(e)
+                if cancel_event.is_set() and not ok:
+                    canceled = True
+                if canceled:
+                    self.q.put(("task", (i, TASK_CANCEL, error or "已取消")))
+                else:
+                    if not ok and not error:
+                        error = "下载失败，详见日志"
+                    if not ok:
+                        failed += 1
+                    self._add_history(platform, url, ok)
+                    self.q.put(("task", (i, TASK_OK if ok else TASK_FAIL, error)))
+                if cancel_event.is_set():
+                    self._cancel_pending(tasks, i + 1)
+                    aborted = True
+                    break
+                if i < total - 1 and cancel_event.wait(2):
+                    # 多条链接间限速，避免背靠背打抖音 detail 触发风控(CLI main 同理)
+                    self._cancel_pending(tasks, i + 1)
+                    aborted = True
+                    break
+            if aborted:
+                self._post("\n[*] 批量任务已取消，未开始的任务不再处理")
+            elif failed:
+                self._post(f"\n[!] {failed}/{total} 条失败，见上方出错信息")
             else:
                 self._post("\n[✓] 全部完成")
         finally:
@@ -928,6 +1227,7 @@ class App:
             return False
         cookie = str(TW_COOKIE_PATH) if TW_COOKIE_PATH.exists() else ""
         proxy = self.proxy_var.get().strip()
+        cancel = getattr(self, "_cancel_event", None)
         if twitter.is_profile(url):
             try:
                 import x_profile
@@ -948,8 +1248,10 @@ class App:
                 return False
             return x_profile.process(
                 user, self.out_dir / user, cookie, proxy=proxy, max_items=max_items,
-                videos_only=self.x_videos_var.get(), images_only=self.x_images_var.get())
-        return twitter.process(url, self.out_dir, cookie_path=cookie, proxy=proxy)
+                videos_only=self.x_videos_var.get(), images_only=self.x_images_var.get(),
+                cancel=cancel)
+        return twitter.process(url, self.out_dir, cookie_path=cookie, proxy=proxy,
+                               cancel_event=cancel)
 
     def _run_youtube(self, url: str) -> bool:
         try:
@@ -960,7 +1262,8 @@ class App:
         cookie = str(YT_COOKIE_PATH) if YT_COOKIE_PATH.exists() else ""
         return youtube.process(url, self.out_dir, cookie_path=cookie,
                                proxy=self.proxy_var.get().strip(),
-                               playlist=self.yt_playlist_var.get())
+                               playlist=self.yt_playlist_var.get(),
+                               cancel_event=getattr(self, "_cancel_event", None))
 
     def _run_instagram(self, url: str) -> bool:
         try:
@@ -973,6 +1276,8 @@ class App:
         return instagram.process(url, self.out_dir, cookie_path=cookie, proxy=proxy)
 
     def _bili_hook(self, d: dict) -> None:
+        if getattr(self, "_cancel_event", None) is not None and self._cancel_event.is_set():
+            raise InterruptedError("已取消")
         if d.get("status") == "downloading":
             pct = ANSI_RE.sub("", d.get("_percent_str", "")).strip()
             if pct != self._last_pct:            # 只显示百分比变化，避免刷屏

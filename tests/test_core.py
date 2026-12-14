@@ -5,13 +5,15 @@ from __future__ import annotations
 
 import hashlib
 import io
+import queue
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -137,6 +139,16 @@ class TwitterTests(unittest.TestCase):
         ydl.assert_not_called()
         self.assertIn("X 主页批量", buf.getvalue())
 
+    def test_cancel_event_stops_before_ytdlp(self):
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d, \
+             patch.object(twitter.yt_dlp, "YoutubeDL") as ydl:
+            cancel = threading.Event()
+            cancel.set()
+            with self.assertRaises(InterruptedError):
+                twitter.process("https://x.com/jack/status/1900000000000000001",
+                                Path(d), cancel_event=cancel)
+        ydl.assert_not_called()
+
 
 class InstagramTests(unittest.TestCase):
     def test_extract_media_recursive_and_largest_candidate(self):
@@ -187,6 +199,16 @@ class YoutubeTests(unittest.TestCase):
         with_ffmpeg = youtube._fmt_opts(Path("ffmpeg/ffmpeg.exe"))
         self.assertEqual(with_ffmpeg["ffmpeg_location"], str(Path("ffmpeg/ffmpeg.exe")))
 
+    def test_cancel_event_stops_before_ytdlp(self):
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d, \
+             patch.object(youtube, "_fmt_opts") as fmt:
+            cancel = threading.Event()
+            cancel.set()
+            with self.assertRaises(InterruptedError):
+                youtube.process("https://youtu.be/dQw4w9WgXcQ", Path(d),
+                                cancel_event=cancel)
+        fmt.assert_not_called()
+
 
 class Var:
     def __init__(self, value):
@@ -236,6 +258,155 @@ class GuiPureFunctionTests(unittest.TestCase):
         gui.App._x_only_images(app)
         self.assertFalse(app.x_videos_var.get())
         self.assertTrue(app.x_images_var.get())
+
+    def test_build_tasks_and_retry_only_unfinished(self):
+        text = "\n".join([
+            "https://www.instagram.com/p/CAbCDefGhIj/",
+            "this is not a link",
+            "https://youtu.be/dQw4w9WgXcQ",
+        ])
+        tasks = gui.build_tasks(text)
+        self.assertEqual([t["platform"] for t in tasks], ["instagram", None, "youtube"])
+        self.assertEqual([t["status"] for t in tasks], [gui.TASK_WAIT, gui.TASK_FAIL, gui.TASK_WAIT])
+        tasks[0]["status"] = gui.TASK_OK
+        tasks[2]["status"] = gui.TASK_CANCEL
+        self.assertEqual(gui.tasks_to_retry(tasks),
+                         ["this is not a link", "https://youtu.be/dQw4w9WgXcQ"])
+
+
+class FakeEvent:
+    def __init__(self):
+        self.flag = False
+        self.waits = 0
+
+    def is_set(self):
+        return self.flag
+
+    def set(self):
+        self.flag = True
+
+    def wait(self, _seconds):
+        self.waits += 1
+        return self.flag
+
+
+class BatchFakeApp:
+    def __init__(self, runner, cancel):
+        self.q = queue.Queue()
+        self.history = []
+        self.runner = runner
+        self.calls = []
+        self._cancel_event = cancel
+
+    def _post(self, msg=""):
+        self.q.put(("log", msg))
+
+    def _add_history(self, platform, url, ok):
+        self.history.append((platform, url, ok))
+
+    def _dispatch(self, platform, url):
+        self.calls.append((platform, url))
+        return self.runner(platform, url)
+
+    def _run_douyin(self, url):
+        return self._dispatch("douyin", url)
+
+    def _run_xhs(self, url):
+        return self._dispatch("xhs", url)
+
+    def _run_twitter(self, url):
+        return self._dispatch("twitter", url)
+
+    def _run_instagram(self, url):
+        return self._dispatch("instagram", url)
+
+    def _run_youtube(self, url):
+        return self._dispatch("youtube", url)
+
+    def _run_bili(self, url):
+        return self._dispatch("bili", url)
+
+
+@unittest.skipIf(gui is None, "tkinter 不可用，跳过批量队列测试")
+class BatchTaskTests(unittest.TestCase):
+    def _run(self, text, runner, cancel=None):
+        tasks = gui.build_tasks(text)
+        cancel = cancel or FakeEvent()
+        app = BatchFakeApp(runner, cancel)
+        app._cancel_pending = MethodType(gui.App._cancel_pending, app)
+        gui.App._run(app, tasks, cancel)
+        events, logs = [], []
+        while not app.q.empty():
+            kind, msg = app.q.get_nowait()
+            if kind == "task":
+                events.append(msg)
+            elif kind == "log":
+                logs.append(msg)
+        return tasks, events, logs, app
+
+    def test_progress_events_success_failure_and_unknown(self):
+        text = "\n".join([
+            "https://x.com/jack/status/1900000000000000001",
+            "https://youtu.be/dQw4w9WgXcQ",
+            "https://www.instagram.com/p/CAbCDefGhIj/",
+            "this is not a link",
+        ])
+
+        def runner(platform, _url):
+            if platform == "twitter":
+                return True
+            if platform == "youtube":
+                raise RuntimeError("测试异常")
+            return False
+
+        tasks, events, logs, app = self._run(text, runner)
+        self.assertEqual(events, [
+            (0, gui.TASK_RUN, None), (0, gui.TASK_OK, None),
+            (1, gui.TASK_RUN, None), (1, gui.TASK_FAIL, "测试异常"),
+            (2, gui.TASK_RUN, None), (2, gui.TASK_FAIL, "下载失败，详见日志"),
+        ])
+        self.assertEqual(app.history, [
+            ("twitter", tasks[0]["url"], True),
+            ("youtube", tasks[1]["url"], False),
+            ("instagram", tasks[2]["url"], False),
+        ])
+        self.assertEqual(len(app.calls), 3)
+        self.assertTrue(any("3/4 条失败" in line for line in logs))
+        self.assertEqual(tasks[3]["status"], gui.TASK_FAIL)
+
+    def test_cancel_after_current_marks_remaining_cancelled(self):
+        cancel = FakeEvent()
+        text = "\n".join([
+            "https://www.douyin.com/video/7123456789012345678",
+            "https://www.instagram.com/p/CAbCDefGhIj/",
+            "https://youtu.be/dQw4w9WgXcQ",
+        ])
+
+        def runner(platform, _url):
+            self.assertEqual(platform, "douyin")
+            cancel.set()
+            return True
+
+        tasks, events, logs, app = self._run(text, runner, cancel)
+        self.assertEqual(events, [
+            (0, gui.TASK_RUN, None), (0, gui.TASK_OK, None),
+            (1, gui.TASK_CANCEL, "用户取消"), (2, gui.TASK_CANCEL, "用户取消"),
+        ])
+        self.assertEqual(len(app.calls), 1)
+        self.assertEqual(len(app.history), 1)
+        self.assertTrue(any("批量任务已取消" in line for line in logs))
+        self.assertFalse(any("全部完成" in line for line in logs))
+
+    def test_preset_cancel_does_not_start_any_task(self):
+        cancel = FakeEvent()
+        cancel.set()
+        text = "https://www.instagram.com/p/CAbCDefGhIj/\nhttps://youtu.be/dQw4w9WgXcQ"
+        tasks, events, logs, app = self._run(text, lambda *_: self.fail("不应执行"), cancel)
+        self.assertEqual(app.calls, [])
+        self.assertEqual(events, [
+            (0, gui.TASK_CANCEL, "用户取消"), (1, gui.TASK_CANCEL, "用户取消"),
+        ])
+        self.assertEqual(app.history, [])
 
 
 if __name__ == "__main__":

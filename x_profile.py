@@ -315,7 +315,8 @@ def process(user: str, out_dir: Path, cookie_path: str, proxy: str = "",
             _check_cancel(cancel)
             print(f"\n[{n}/{len(ids)}] {tid}")
             if twitter.process(f"https://x.com/{user}/status/{tid}", out_dir,
-                               cookie_path=cookie_path, proxy=proxy):
+                               cookie_path=cookie_path, proxy=proxy,
+                               cancel_event=cancel):
                 n_vid += 1
             if n < len(ids):
                 _pause(2, cancel)
