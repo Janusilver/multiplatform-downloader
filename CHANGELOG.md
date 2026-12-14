@@ -2,10 +2,10 @@
 
 面向用户的版本说明以 [GitHub Releases](https://github.com/Janusilver/multiplatform-downloader/releases) 为准；这里记录尚未发布的改动和概要。
 
-## Unreleased
+## 1.7.4 — 2026-12-15
 
 - Instagram 单帖接口改用不自动跟随 302：识别会话被服务端注销（`Set-Cookie: sessionid=deleted`）或跳登录/首页时直接提示重新导出 `instagram_cookies.txt`，不再报 `Maximum (30) redirects followed`；冷 Cookie 首次 302 带回新 Set-Cookie 时合并后重试一次。补 2 条回归测试（51 unittest）。
-- 维护记录补充播放列表 2/2、X 主页混合模式、Reels 独立入口的补跑结果；按用户要求本次不单独升版本。
+- 维护记录补充播放列表 2/2、X 主页混合模式、Reels 独立入口的补跑结果。
 
 ## 1.7.3 — 2026-12-15
 
