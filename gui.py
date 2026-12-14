@@ -26,7 +26,7 @@ import douyin
 import cookie_health
 import updater
 
-APP_VERSION = "1.6.6"
+APP_VERSION = "1.7.0"
 
 BILI_RE = re.compile(
     r"(?:https?://(?:www\.)?bilibili\.com/[^?\s]+"

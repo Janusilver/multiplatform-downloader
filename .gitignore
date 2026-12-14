@@ -30,6 +30,7 @@ _build_tmp/
 build/
 dist/
 *.spec
+release/
 
 # ===== 系统 / 编辑器 / 运行时日志 =====
 Thumbs.db

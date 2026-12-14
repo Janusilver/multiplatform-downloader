@@ -20,11 +20,12 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-build.txt
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install requests yt-dlp curl_cffi pyinstaller imageio-ffmpeg
+          python -m pip install -r requirements-build.txt
 
       - name: Prepare portable ffmpeg
         shell: python
@@ -39,11 +40,33 @@ jobs:
         run: |
           python build.py
 
+      - name: Prepare ASCII asset name
+        shell: bash
+        run: |
+          # GitHub 上传资产对非 ASCII 文件名会退回 default.exe（中文名存不住），
+          # 重命名为 ASCII 名再上传，资产名固定为 multiplatform-downloader.exe。
+          mv dist/*.exe dist/multiplatform-downloader.exe
+
+      - name: Generate SHA-256 checksum
+        shell: python
+        run: |
+          import hashlib
+          from pathlib import Path
+          asset = Path("dist/multiplatform-downloader.exe")
+          h = hashlib.sha256()
+          with asset.open("rb") as f:
+              for chunk in iter(lambda: f.read(1 << 20), b""):
+                  h.update(chunk)
+          Path("dist/SHA256SUMS.txt").write_text(f"{h.hexdigest()}  {asset.name}\n", encoding="ascii")
+          print(h.hexdigest(), asset.name)
+
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: 多平台下载器-windows
-          path: dist/多平台下载器.exe
+          name: multiplatform-downloader-windows
+          path: |
+            dist/multiplatform-downloader.exe
+            dist/SHA256SUMS.txt
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -51,10 +74,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # GitHub 上传资产对非 ASCII 文件名会退回 default.exe（中文名存不住），
-          # 重命名为 ASCII 名再上传，资产名固定为 multiplatform-downloader.exe。
-          mv dist/*.exe dist/multiplatform-downloader.exe
-          gh release create "${{ github.ref_name }}" dist/multiplatform-downloader.exe \
+          gh release create "${{ github.ref_name }}" dist/multiplatform-downloader.exe dist/SHA256SUMS.txt \
             --generate-notes --repo "${{ github.repository }}" \
-          || gh release upload "${{ github.ref_name }}" dist/multiplatform-downloader.exe \
+          || gh release upload "${{ github.ref_name }}" dist/multiplatform-downloader.exe dist/SHA256SUMS.txt \
             --clobber --repo "${{ github.repository }}"
