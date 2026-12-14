@@ -3,7 +3,6 @@
 """PyInstaller 打包脚本：生成 dist\多平台下载器.exe（抖音/小红书/B站/YouTube/X/Instagram，单文件 GUI）。"""
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -106,10 +105,7 @@ subprocess.check_call(cmd, cwd=BASE)
 exe = BASE / "dist" / "多平台下载器.exe"
 if exe.exists():
     size = exe.stat().st_size / 1024 / 1024
-    release = BASE / "release" / exe.name
-    release.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(exe, release)
     print(f"[OK] {exe}（{size:.1f} MB）")
-    print(f"[OK] 已复制到 {release}（clone 仓库后双击即用）")
+    print("[*] 构建产物只留在 dist/；正式发布由 GitHub Actions 上传到 Releases，不再提交到 main。")
 else:
     print("[FAIL] exe 未生成")
