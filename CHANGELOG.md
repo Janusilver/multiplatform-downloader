@@ -2,6 +2,11 @@
 
 面向用户的版本说明以 [GitHub Releases](https://github.com/Janusilver/multiplatform-downloader/releases) 为准；这里记录尚未发布的改动和概要。
 
+## Unreleased
+
+- 更新 README 界面截图为 v1.7.1：展示任务队列表格与进度区域（示例链接为假值）。
+- 补记 v1.7.1 的四平台真实下载冒烟结果（见维护文档，不在公开文档写具体链接/作者）。
+
 ## 1.7.1 — 2026-12-15
 
 - 恢复 Instagram 主页批量（CLI 与 GUI）：无头浏览器枚举主页帖子，再逐条下载帖内全部媒体；单帖 API 切换到 `www.instagram.com/api/v1` 修复旧主机返回失败。
