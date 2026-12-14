@@ -242,6 +242,21 @@ def best_image_url(im: dict) -> str | None:
     return ul[0] if ul else None
 
 
+def live_photo_candidates(url_list: list[str]) -> list[str]:
+    """实况 mp4 候选地址：优先官方 play 地址的 watermark=0 版本，其余保留原顺序作兜底。
+
+    2026-12-15 实测：笔记的 12 个实况视频里，url_list[0]/[1] 的 CDN 直链有 9 个 403，
+    但 url_list[2]（www.douyin.com/aweme/v1/play，watermark=1）改 watermark=0 后 12/12 都 200。
+    旧逻辑只取 v_url[0] 且用带 Cookie 的 session，导致只保存了 3/12 个动图仍显示 12/12。
+    """
+    out: list[str] = []
+    for raw in url_list:
+        u = raw.replace("watermark=1", "watermark=0")
+        if u and u not in out:
+            out.append(u)
+    return sorted(out, key=lambda u: 0 if "watermark=0" in u else 1)
+
+
 def download(url: str, dest: Path, label: str = "",
              timeout: tuple = (10, 120), headers: dict | None = None,
              session: requests.Session | None = None) -> tuple[bool, str]:
@@ -316,19 +331,24 @@ def process(link: str, out_dir: Path, s: requests.Session) -> bool:
                      (v.get("play_addr") or {}).get("url_list") or [])
             is_live = (im.get("live_photo_type") == 1) or (im.get("clip_type") == 5)
             if is_live and v_url:
+                cover_ok = False
                 u = best_image_url(im)                      # 静态封面
                 if u:
                     ok_f, ctype = download(u, sub / f"{i:02d}.tmp", label=f"封面{i}")
                     if ok_f:
                         ext = MIME_EXT.get(ctype, ".jpg")
                         (sub / f"{i:02d}.tmp").replace(sub / f"{i:02d}{ext}")
-                        done = True
-                u = v_url[0].replace("watermark=1", "watermark=0")  # url_list[0] 可能排到带水印档，强制归一
-                ok_f, _ = download(u, sub / f"{i:02d}.mp4", label=f"动图{i}", session=s,
-                                   timeout=(30, 120),   # 元组里较小值才是实际 socket 超时（见 CLAUDE.md「坑」）
-                                   headers={"User-Agent": UA, "Referer": "https://www.douyin.com/"})
-                if ok_f:
-                    done = True
+                        cover_ok = True
+                live_ok = False
+                for u in live_photo_candidates(v_url):
+                    # 和图片 CDN 一样只带 UA：带 Cookie+Referer 的 session 在备用地址上会 403
+                    ok_f, _ = download(u, sub / f"{i:02d}.mp4", label=f"动图{i}",
+                                       timeout=(30, 120),   # 元组里较小值才是实际 socket 超时（见 CLAUDE.md「坑」）
+                                       headers={"User-Agent": UA})
+                    if ok_f:
+                        live_ok = True
+                        break
+                done = cover_ok and live_ok
             else:
                 u = best_image_url(im)
                 if u:

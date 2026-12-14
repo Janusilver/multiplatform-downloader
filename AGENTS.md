@@ -2,6 +2,11 @@
 
 功能：粘贴分享链接，下载**抖音 / 小红书 / Instagram / X (Twitter)** 的图集无水印图片、实况动图、无水印视频；另有 **B站 / YouTube 下载**（yt-dlp，YouTube 支持单条 + 播放列表）。已实测：抖音图集（13/13）、实况图（4/4 mp4）、视频、B站（ffmpeg 合并 mp4）；小红书图文（3/3 原图）+ 视频；**X 单条推文 2026-10-17 实测通过**、**X 用户主页媒体批量 2026-12-06 实测通过（视频 19/19、图片 11/11）**；**Instagram 单条帖子/Reels 2026-10-17 实测通过**；**Instagram 主页批量 2026-12-15 实测通过（无头浏览器枚举 + www API 单帖，公开主页 2/2：3 jpg + 1 mp4）**（旧结论「主页批量不可用」已由 2026-12-15 修复替代）；**YouTube 单条/播放列表逻辑 2026-10-22 实现并部分实测**（见「测试」）。
 
+## 发布与验证约定（2026-12-15 用户明确要求）
+- **不要每修一个小 bug / 小功能就升 `APP_VERSION`、合并、打 tag 发 Release。** 等一批任务全部做完、所有已有功能真实重跑验证通过后，再统一升一次版本、提交/合并、打 tag 发布；验证期间改动先留在分支/工作区，不急着提交。
+- 遇到平台报错先分清**平台反爬机制**与**本程序 bug**，查清根因再改/报告，不要只针对表面症状打补丁。抖音 detail 的 secsdk 签名拦截属平台机制，`douyin_browser.py` 浏览器兜底是既有设计，不是失败。
+- 每次“重跑全部功能”要覆盖平台/内容形态/选项/取消/GUI 队列/更新等实际能力；测试输出用独立临时目录并清理，不碰 `downloads/`，不在公开文档写具体测试链接、ID 或作者。
+
 ## 为什么这样设计（2026-08 实测结论）
 - 抖音当前对**无 Cookie 的请求全部返回 JS 反爬/空响应**，旧版纯 requests 方案（无 Cookie）已失效。
 - Edge/Chrome 的 Cookie 被 **App-Bound 加密**锁死，外部程序读不了 → 所以用**浏览器扩展**导出完整 Cookie（含 HttpOnly），绕开加密。
@@ -28,6 +33,7 @@
 
 ## 实现要点（改前先读）
 - `douyin.py`：短链→aweme_id→`aweme/v1/web/aweme/detail`（带 Cookie）。**2026-10 起该接口要 secsdk 现场签名**（见「坑」）：先直连，被拦则自动退回 `douyin_browser.py` 用真浏览器抓。图集走 `url_list`（**无水印** jpeg，分辨率不变；`download_url_list` 带作者「抖音号」水印，已弃用）。**视频选档**：按 `bit_rate[]` 的 `(height, bit_rate)` 降序取最高档（`best_video_url()`）——不能只取 `play_addr.url_list[0]`，那只是默认档（实测同一条作品默认档 540p，`bit_rate` 里有 `normal_1080_0` 1080p）。下载前 `.replace("/playwm/", "/play/")` 去水印，**失败时用 snssdk 直链兜底**（`play_addr.uri` 即 video_id：`https://aweme.snssdk.com/aweme/v1/play/?video_id={uri}&ratio=1080p&line=0`）。
+- **抖音实况 mp4 选源（2026-12-15 实测修正）**：同一条笔记 12 张实况的 `download_addr.url_list` 形如 `[v11-weba CDN, v26-web CDN, www.douyin.com/aweme/v1/play?...watermark=1]`；第 4–12 张的两个 CDN 直链全 403，只有官方 play 地址把 `watermark=1` 归一为 0 后 200。旧代码只取 `url_list[0]`、用带 Cookie+Referer 的 session，结果只保存 3/12 个 mp4 却仍打印 12/12。现 `live_photo_candidates()` 优先 `watermark=0` 的地址并环形兜底，实况下载只带 UA（和图片防盗链同口径）；`done` 要求封面与动图都成功才算完成。修复后 12 张笔记实测 12 jpg + 12 mp4（19.2MB，124.8s，0 失败）。
 - `douyin_browser.py`：detail 的浏览器兜底，**纯标准库**（无第三方依赖）。CDP 走 WebSocket，标准库没有 WS 客户端，文件里手写了最小实现（客户端帧掩码 + 文本帧 + ping/pong，几十行）。流程：起一个**干净临时 profile** 的无头 Chrome/Edge（不碰用户登录态，公开作品本来就不需要登录）→ 连 `/json/list` 拿页面 WS → `Network.enable` + `Page.enable` + `Page.navigate` → 等 `/aweme/v1/web/aweme/detail/` 的 `Network.loadingFinished` → `Network.getResponseBody` 取 JSON。浏览器启动失败会**立即失败并报原因**（看 `proc.poll()`，不等满 20s 超时）。找不到浏览器 / 被安全软件拦截都会抛 `RuntimeError`，由 `douyin.process()` 打一行提示。
 - **图片 CDN 防盗链：下载图片只能带 UA，不能带 Cookie/Referer**（否则 403）。`download()` 处理（douyin.py 的通用下载函数，xhs 复用；带 session / 自定义 headers 时供视频等场景用）。
 - 视频下载走带 session 的 `download()`，已实测（`playwm`→`play` 去水印成功）。
@@ -93,7 +99,7 @@
   - **Instagram（2026-10-17 新 Cookie 复测）：单条 ✅ / 主页批量 ❌**：换成当天新导出的**完整登录态** Cookie（`sessionid` + `ds_user_id` 都在）后——**单条帖子/Reels 实测通过**：`media/{pk}/info/` 200，`extract_media` 拿到 CDN 视频直链，`instagram.py` 端到端下载 710KB mp4。**主页批量仍不可用**：`users/web_profile_info/` 429、`feed/user/{uid}/` 403、`users/{uid}/info/` 403、`web/search/topsearch/` 404、GraphQL 老 `query_hash` 已废（返回 HTML 壳）；而 `feed/timeline/` 200（256KB 真实数据）证明 **session 与代理都正常，是这几个端点被 IG 关掉/限流**。`instagram.py` 主页分支已加专门提示。**Cookie 自检口径**：导出文件必须有 `sessionid`+`ds_user_id`；只有 `csrftoken/datr/dpr/ig_did/mid/wd` 就是未登录导出（网页 `class="logged-in"` 为 False、API 401 `require_login`）。⚠️ 检查时**别用 `-notmatch '^#'` 过滤**——HttpOnly 行以 `#HttpOnly_` 开头，会把 `sessionid` 误判成缺失（本日已踩过两次）。
   - `load_cookie_str(host=...)` 只改了抖音调用点，xhs / instagram 走默认 `host=None`，行为不变（本次实测确认无回归）。
 - **单测跑法**：`.venv/Scripts/python.exe tests/test_urls.py`（无 pytest 依赖，纯 assert）。已覆盖 IG/X/YouTube/抖音/小红书的 `extract_url` 与 `host_allowed`，含站外域名冒充样本（期望 `None`/`False`），共 52 条（YouTube 21 条：extract_url / kind / should_download_playlist）。**别忘了跑一遍看 exit code**：2026-12-06 发现脱敏时把真实 ID 换成了 `<id 隐去>` 这种**不合法字符**（URL 里带空格和尖括号），7 条断言因此失效且没人发现；已换成合法假 ID（`dQw4w9WgXcQ`、`PLabcdefghijklmnop`、`1900000000000000001` 等）恢复全过。以后写测试样本用假值就好，别用「隐去」占位符。
-- **离线回归套件**：`.venv/Scripts/python.exe -m unittest discover -s tests -p "test_*.py" -v`，tests/test_x_profile.py + tests/test_core.py + tests/test_cookie_health.py + tests/test_updater.py + tests/test_instagram_profile.py 共 46 条（X 主页路由与流程、Cookie 临时副本、X 选项排序、抖音选档、IG 媒体选择与主页路由/取消、XHS 状态清洗、YouTube 选项、GUI 任务队列/取消/重试、Cookie 健康报告、更新解析/哈希校验）。纯离线、不读真实 Cookie；`-W error::ResourceWarning` 也要通过。GitHub Actions `tests.yml` 在 push main / pull_request 上跑 Windows + Ubuntu、Python 3.10 + 3.13（Ubuntu 缺 tkinter 时 GUI 纯函数测试会跳过）。
+- **离线回归套件**：`.venv/Scripts/python.exe -m unittest discover -s tests -p "test_*.py" -v`，tests/test_x_profile.py + tests/test_core.py + tests/test_cookie_health.py + tests/test_updater.py + tests/test_instagram_profile.py 共 49 条（X 主页路由与流程、Cookie 临时副本、X 选项排序、抖音选档、IG 媒体选择与主页路由/取消、XHS 状态清洗、YouTube 选项、GUI 任务队列/取消/重试、Cookie 健康报告、更新解析/哈希校验）。纯离线、不读真实 Cookie；`-W error::ResourceWarning` 也要通过。GitHub Actions `tests.yml` 在 push main / pull_request 上跑 Windows + Ubuntu、Python 3.10 + 3.13（Ubuntu 缺 tkinter 时 GUI 纯函数测试会跳过）。
 - **2026-10-22 YouTube 实测（单条 ✅ / 播放列表逻辑 ✅ 但受 IP 限流未跑完整一趟）**：`youtu.be/<id 隐去>` 经代理下载成功两次（mp4、AV1+AAC、320×240、19s）；`youtube.com/watch?v=<id 隐去>` 先选到 4K AV1（`f401`，229MB）下到 29% 时 403 → **改为优先 avc1** 后格式选择变为 `137+140`（1080p H.264 + m4a，`--skip-download` 验证）。播放列表 URL `playlist?list=PLt5yu3-…` 实测进入列表分支：子目录命名为 `single video playlist\`、`--max 1` 生效、文件名模板正确（下到 10% 时被同一 IP 限流 403）。`gui.classify` / `classify_all` 对 YouTube 链接（含 `watch?v=&list=`、`youtu.be`、站外冒充）分类正确；`tests/test_urls.py` 52 条全通过。
 - **2026-08-25 域名白名单 + 匿名跳转实测**：白名单两平台端到端全过（抖音图集 13/13、小红书视频，`.part`/`.tmp` 零残留）。匿名跳转两平台端到端全过：**小红书** `xhslink.com/m/...`（4/4）、**抖音** `v.douyin.com/<id 隐去>`（13 jpg + 1 实况 mp4，与既有记录一致），`.part`/`.tmp` 零残留。过程中抖音一度风控空 body，用对照组排除了代码原因（**完全不跳转直接打 detail 同样空 body**），静置后恢复即通过。
 - **2026-08-25 三条修复（原子下载 + 已存在跳过 + 实况图判据）**：
@@ -113,6 +119,15 @@
 - **X 主页批量（2026-12-06 实测，`x_profile.py`）**：视频 `--ids-only` 枚举 19 条（与手贴的 10 条 ID 全部对上），整批下载 **19/19 mp4、1.36 GB**；图片从主页时间线枚举 **11 张、11/11 下载成功**（`name=orig` 原图，185~598 KB，文件头全是 `FF D8 FF`）。两趟都 `.part` 零残留，重跑命中跳过不重下。踩到的三点：「`/media` 不含纯图推文」「滚页判到底要等 `scrollHeight` 不再增长」「yt-dlp 在 X 视频推文上把 `id` 报成媒体 ID」——都已写进「实现要点」/「坑」。
 
 - **2026-12-15 v1.7.1 真实回归（临时目录，输出已清理，均未写入公开测试链接/作者）**：**抖音** 1 条公开视频 1/1 mp4 3.8MB，接口签名拦截后浏览器兜底，首次 CDN 读超时后成功（50.4s，项目外解释器）；**小红书** 当前首页推荐图文/实况样本 5 项产出 10 个文件（jpg+mp4，10/5，5.58MB，21.5s）；**B站** 经 `gui._run_bili` 下载 48s 公开视频 1 个 mp4 11.3MB（4.1s，带 Cookie 临时副本/ffmpeg 合并）；**YouTube** 19s 公开视频带 Cookie 首试报 No video formats found，自动去 Cookie 重试成功 1 mp4 744KB（11.7s，经代理）。四个平台均真实成功，但 X 主页批量、小红书视频原源、YouTube 整列表仍未在这轮覆盖；测试期间无 Cookie 外泄，输出文件未留仓库。
+
+## 2026-12-15 全量回归（v1.7.3 批次）与新增坑
+
+- **YouTube 播放列表 SABR 回退**：带 Cookie 的播放列表在 `ignoreerrors=True` 下每项都 `Requested format is not available`，但 `_run_ytdlp` 返回 `err=None`，旧代码只凭 `err` 不回去 Cookie 重试。现按“下载前后是否出现新文件”触发去 Cookie 回退（`youtube.process`），并把 ytdlp 调用抽成 `_run_ytdlp` 便于测试；实际播放列表 `--max 1` 成功（23.1MB mp4，13.1s；首次 2 条版本中途遇到 YouTube 403，冷却后 1 条成功）。取消/异常时清理新产生的 `.part/.ytdl`。
+- **GUI B站取消残留**：`_bili_hook` 抛 `InterruptedError` 时 yt-dlp 会留下 `.part`；`_run_bili` 现在记录下载前快照并在 `except BaseException` 调 `youtube._cleanup_partial`。真实 GUI 取消复测：两任务都“已取消”、`已处理 2/2 · 已取消 2`、重试按钮启用、输出目录 0 文件。
+- **X 主页批量 403**：Chrome 158 默认 `HeadlessChrome` UA 请求 x.com 直接 HTTP 403；`--user-agent=<普通 Chrome UA>` 后恢复。实测主页视频 1/1（3.5MB mp4，9.1s）与图片 49/49（30.8MB，130.1s）。历史记录里的账号也从 0 条恢复。
+- **更新下载真实环境 bug**：`curl_cffi.requests.Response` 不支持 context manager，旧 `with _http_get(...) as r` 必抛 TypeError；单测的 `FakeResponse` 自带 `__enter__` 掩盖了它。改用 `contextlib.closing(...)`，测试 FakeResponse 改成真实接口（只有 close）。真实 `download_verified(fetch_latest(), 临时目录)` 实测下载 v1.7.2 66,569,731 字节、SHA-256 匹配、无 `.part` 残留。
+- **B站权限与分辨率实测**：Cookie 访 `/x/web-interface/nav` 返回 `isLogin=True vipStatus=1`（年度大会员）；72 秒 `gui._run_bili` 下载 4K 2160×3840 60fps H.264 27.4Mbps 247.4MB 成功（25.8s，临时目录已清理）。把 `gui.BILI_COOKIE_PATH` 指到不存在文件后重跑：无 Cookie 1080×1920 47s mp4 成功（7.9MB，3.8s）。
+- **本轮其他真实回归**：抖音图文 4/4 张；抖音实况笔记 12/12 封面+12/12 mp4（见上）；小红书视频 1/1 mp4 2.3MB/2.1s；X 主页、YouTube 单条/GUI 批量/取消、Instagram 主页 2/2、更新器均成功；`tests/test_urls.py` 52 条 + unittest **49 条**通过；真实 Tk GUI 批量 B站+YouTube 2/2 成功（状态/进度/汇总一致），6 任务表自动滚动到第 6 行。**尚未覆盖**：小红书纯视频原源仍只有网页流（已知水印提示）、YouTube 整列表 2 条中第 2 条仅遇 403 未重跑、X 主页同时混下视频+图片仅分别测试、Instagram Reels 独立入口未单独跑。测试临时文件全部清理，Cookie 原文件未改。
 
 ## 跨助手同步（Claude Code ↔ ZCode）
 - 本目录下 `CLAUDE.md` 与 `AGENTS.md` 内容完全相同，分别是 Claude Code 与 ZCode 的载体；改任一份都必须同步覆盖另一份（`Copy-Item CLAUDE.md AGENTS.md -Force`），只改一边必分叉。

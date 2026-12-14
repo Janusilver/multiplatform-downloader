@@ -70,6 +70,10 @@ _X_PROFILE_HOSTS = {
     "x.com", "www.x.com", "mobile.x.com",
     "twitter.com", "www.twitter.com", "mobile.twitter.com",
 }
+# 2026-12-15 实测：Chrome 158 默认 HeadlessChrome UA 请求 x.com 直接被 HTTP 403 拒绝；
+# 加普通 Chrome UA 后同一 Cookie 可正常打开主页（标题、媒体时间线都在）。
+_BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+               "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
 _X_RESERVED = {
     "home", "explore", "search", "i", "settings", "notifications",
     "messages", "compose", "login", "logout", "signup",
@@ -178,6 +182,7 @@ def collect(user: str, cookie_path: str, proxy: str = "",
     args = [exe, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
             "--headless=new", "--no-first-run", "--no-default-browser-check",
             "--disable-gpu", "--mute-audio", "--disable-blink-features=AutomationControlled",
+            f"--user-agent={_BROWSER_UA}",
             "about:blank"]
     if proxy:
         args.insert(-1, f"--proxy-server={proxy}")
