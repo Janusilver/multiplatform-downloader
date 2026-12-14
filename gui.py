@@ -26,7 +26,7 @@ import douyin
 import cookie_health
 import updater
 
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.7.1"
 
 BILI_RE = re.compile(
     r"(?:https?://(?:www\.)?bilibili\.com/[^?\s]+"
@@ -88,7 +88,7 @@ PLATFORM_HINTS = {
     "bili": "不登录最高 1080P，4K / 1080P60 需大会员 Cookie",
     "youtube": "国内网络需要代理（海外可直连）；公开视频不需要 Cookie",
     "twitter": "单条推文直接下载；用户主页批量下载其视频与图片；国内网络通常需要代理",
-    "instagram": "需要登录 Cookie；国内网络还需要代理；用户主页批量不支持",
+    "instagram": "需要登录 Cookie；国内网络还需要代理；支持单条帖子 / Reels 和用户主页批量（默认最多 50 条）",
 }
 
 # 日志里命中关键字时补一句人话处置（同一次下载每条只提示一次）
@@ -181,7 +181,7 @@ NOTES = (
     "4) B站：无 Cookie 最高 1080P；4K / 1080P60 需大会员 Cookie。\n"
     "5) YouTube：国内网络需要代理（海外可直连）；不要导 Cookie —— 登录态会触发 SABR-only，"
     "只下发图片流导致下载失败，公开视频本来就不需要 Cookie。\n"
-    "6) X 支持单条推文和用户主页批量（主页需要 Cookie）；Instagram 需 Cookie，国内网络还需要代理；Instagram 主页批量暂不支持。\n"
+    "6) X 与 Instagram 都支持单条和用户主页批量（都需要 Cookie、Chrome/Edge 与代理）；Instagram 默认最多 50 条。\n"
     "7) 同名文件已存在会自动跳过；下载历史最多保留 200 条。"
 )
 OUT_DIR = BASE / "downloads"
@@ -1273,7 +1273,8 @@ class App:
             return False
         cookie = str(IG_COOKIE_PATH) if IG_COOKIE_PATH.exists() else ""
         proxy = self.proxy_var.get().strip()
-        return instagram.process(url, self.out_dir, cookie_path=cookie, proxy=proxy)
+        return instagram.process(url, self.out_dir, cookie_path=cookie, proxy=proxy,
+                                 cancel_event=getattr(self, "_cancel_event", None))
 
     def _bili_hook(self, d: dict) -> None:
         if getattr(self, "_cancel_event", None) is not None and self._cancel_event.is_set():
