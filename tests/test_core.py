@@ -267,11 +267,29 @@ class GuiPureFunctionTests(unittest.TestCase):
         ])
         tasks = gui.build_tasks(text)
         self.assertEqual([t["platform"] for t in tasks], ["instagram", None, "youtube"])
-        self.assertEqual([t["status"] for t in tasks], [gui.TASK_WAIT, gui.TASK_FAIL, gui.TASK_WAIT])
+        self.assertEqual([t["status"] for t in tasks], [gui.TASK_WAIT, gui.TASK_WAIT, gui.TASK_WAIT])
         tasks[0]["status"] = gui.TASK_OK
+        tasks[1]["status"] = gui.TASK_FAIL
         tasks[2]["status"] = gui.TASK_CANCEL
         self.assertEqual(gui.tasks_to_retry(tasks),
                          ["this is not a link", "https://youtu.be/dQw4w9WgXcQ"])
+
+    def test_build_tasks_matches_hint_count_for_multiple_links_per_line(self):
+        """一条输入里塞多条链接时，提示栏和任务列表必须拆出同样多条（回归）。"""
+        text = "\n".join([
+            "https://youtu.be/dQw4w9WgXcQ https://www.instagram.com/p/CAbCDefGhIj/",
+            "https://youtu.be/dQw4w9WgXcQ",
+            "这行不是链接",
+        ])
+        found = gui.classify_all(text)
+        tasks = gui.build_tasks(text)
+        self.assertEqual(len(found), 2)
+        self.assertEqual([(t["platform"], t["url"]) for t in tasks if t["platform"]], found)
+        self.assertEqual(len(tasks), 3)
+        self.assertEqual([t["text"] for t in tasks[:2]],
+                         ["https://youtu.be/dQw4w9WgXcQ",
+                          "https://www.instagram.com/p/CAbCDefGhIj"])
+        self.assertEqual([t["status"] for t in tasks], [gui.TASK_WAIT] * 3)
 
 
 class FakeEvent:
@@ -364,6 +382,7 @@ class BatchTaskTests(unittest.TestCase):
             (0, gui.TASK_RUN, None), (0, gui.TASK_OK, None),
             (1, gui.TASK_RUN, None), (1, gui.TASK_FAIL, "测试异常"),
             (2, gui.TASK_RUN, None), (2, gui.TASK_FAIL, "下载失败，详见日志"),
+            (3, gui.TASK_FAIL, "无法识别链接"),
         ])
         self.assertEqual(app.history, [
             ("twitter", tasks[0]["url"], True),
@@ -372,6 +391,8 @@ class BatchTaskTests(unittest.TestCase):
         ])
         self.assertEqual(len(app.calls), 3)
         self.assertTrue(any("3/4 条失败" in line for line in logs))
+        for idx, status, _error in events:
+            tasks[idx]["status"] = status
         self.assertEqual(tasks[3]["status"], gui.TASK_FAIL)
 
     def test_cancel_after_current_marks_remaining_cancelled(self):

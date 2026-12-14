@@ -26,7 +26,7 @@ import douyin
 import cookie_health
 import updater
 
-APP_VERSION = "1.7.1"
+APP_VERSION = "1.7.2"
 
 BILI_RE = re.compile(
     r"(?:https?://(?:www\.)?bilibili\.com/[^?\s]+"
@@ -309,20 +309,35 @@ def classify_all(text: str) -> list[tuple[str, str]]:
 
 
 def build_tasks(text: str) -> list[dict]:
-    """把输入框文本按非空行拆成可显示/可重试的任务；识别在进线程前完成。"""
-    tasks = []
+    """把输入框文本拆成可显示/可重试的任务：每行里的每条链接各一项，重复链接只保留一次。
+
+    提示栏和任务列表都走 classify_all 同一口径，避免「提示识别 6 条，列表只有第 1 条」。
+    无法识别的一行仍保留为一个待处理任务，开始后由 _run 标成失败，不提前计入进度。
+    """
+    tasks: list[dict] = []
+    seen: set[tuple[str, str]] = set()
     for raw in text.splitlines():
         line = raw.strip()
         if not line:
             continue
-        platform, url = classify(line)
-        tasks.append({
-            "text": line,
-            "platform": platform,
-            "url": url,
-            "status": TASK_WAIT if platform else TASK_FAIL,
-            "error": None if platform else "无法识别链接",
-        })
+        found = classify_all(line)
+        if not found:
+            tasks.append({"text": line, "platform": None, "url": None,
+                          "status": TASK_WAIT, "error": None})
+            continue
+        for platform, url in found:
+            key = (platform, url)
+            if key in seen:
+                continue
+            seen.add(key)
+            tasks.append({
+                # 一行多链接时用单条 URL 作为重试输入，避免失败重试把同行的其它链接再下一遍
+                "text": url if len(found) > 1 else line,
+                "platform": platform,
+                "url": url,
+                "status": TASK_WAIT,
+                "error": None,
+            })
     return tasks
 
 
@@ -539,6 +554,7 @@ class App:
             tag = {"running": "running", TASK_OK: "ok",
                    TASK_FAIL: "failed", TASK_CANCEL: "failed"}.get(status, "")
             self.task_tree.item(iid, values=self._task_values(idx, task), tags=(tag,) if tag else ())
+            self.task_tree.see(iid)        # 任务较多时表高只有 4 行，当前任务必须跟随可见
         self._update_task_summary()
 
     def _show_tasks(self, tasks: list[dict]) -> None:
@@ -756,10 +772,16 @@ class App:
     def _refresh_hint(self) -> None:
         """按输入内容 + Cookie 现况给一句提示：说清楚「现在缺什么、会有什么后果」。"""
         text = self.input.get("1.0", "end").strip()
-        found = classify_all(text) if text else []
+        tasks = build_tasks(text) if text else []
+        found = [(t["platform"], t["url"]) for t in tasks if t["platform"]]
+        unrecognized = sum(1 for t in tasks if not t["platform"])
+        extra = f"；另有 {unrecognized} 行无法识别，开始后会标为失败" if unrecognized else ""
         if not found:
-            self.hint_var.set("支持：抖音 / 小红书 / B站 / YouTube / X / Instagram。"
-                              "粘贴分享链接后，这里会显示该平台的注意事项。")
+            if unrecognized:
+                self.hint_var.set(f"有 {unrecognized} 行无法识别链接；支持：抖音 / 小红书 / B站 / YouTube / X / Instagram。")
+            else:
+                self.hint_var.set("支持：抖音 / 小红书 / B站 / YouTube / X / Instagram。"
+                                  "粘贴分享链接后，这里会显示该平台的注意事项。")
             return
         platforms = []
         for platform, _ in found:
@@ -767,7 +789,7 @@ class App:
                 platforms.append(platform)
         if len(platforms) > 1:
             names = " / ".join(PLATFORM_NAMES.get(p, p) for p in platforms)
-            self.hint_var.set(f"已识别 {len(found)} 条链接（{names}），将按顺序下载，每条间隔 2 秒防风控。")
+            self.hint_var.set(f"已识别 {len(found)} 条链接（{names}），将按顺序下载，每条间隔 2 秒防风控{extra}。")
             return
 
         p = platforms[0]
@@ -814,7 +836,7 @@ class App:
                     status = "（Cookie 需重新导出：把 twitter_cookies.txt 放到程序旁）"
                 else:
                     status = "（Cookie 缺失：把 twitter_cookies.txt 放到程序旁）"
-                self.hint_var.set(f"X 主页批量：{status}；默认下载视频和图片，可用下方选项筛选。")
+                self.hint_var.set(f"X 主页批量：{status}；默认下载视频和图片，可用下方选项筛选{extra}。")
                 return
             if state == "ok":
                 status = "（Cookie 已就绪）"
@@ -832,7 +854,7 @@ class App:
                 status = "（Cookie 缺失或已过期）"
         elif p == "youtube" and YT_COOKIE_PATH.exists():
             status = "  ⚠️ 检测到 youtube_cookies.txt：登录态只下发图片流，建议移走"
-        self.hint_var.set(f"{name}：{PLATFORM_HINTS.get(p, '')}{status}")
+        self.hint_var.set(f"{name}：{PLATFORM_HINTS.get(p, '')}{status}{extra}")
 
     def show_notes(self) -> None:
         messagebox.showinfo("注意事项（都是踩过的坑）", NOTES)
@@ -1110,6 +1132,7 @@ class App:
                 if not platform:
                     self._post(f"\n[{i + 1}/{total}] 无法识别链接：{line[:60]}")
                     failed += 1
+                    self.q.put(("task", (i, TASK_FAIL, "无法识别链接")))
                     continue
                 self.q.put(("task", (i, TASK_RUN, None)))
                 self._post(f"\n[{i + 1}/{total}] 处理：{line[:60]}")
