@@ -7,6 +7,7 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Tests](https://img.shields.io/github/actions/workflow/status/Janusilver/multiplatform-downloader/tests.yml?branch=main&label=tests)](https://github.com/Janusilver/multiplatform-downloader/actions/workflows/tests.yml)
 [![Windows GUI](https://img.shields.io/badge/Windows-GUI-0078D4?logo=windows)](https://github.com/Janusilver/multiplatform-downloader/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Janusilver/multiplatform-downloader/total?label=downloads)](https://github.com/Janusilver/multiplatform-downloader/releases)
 
 **[⬇ 下载最新 Windows 版](https://github.com/Janusilver/multiplatform-downloader/releases/latest) · [快速上手](#快速上手) · [常见问题](docs/FAQ.md) · [English](README.en.md)**
 
