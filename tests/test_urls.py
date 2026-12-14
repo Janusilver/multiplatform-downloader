@@ -51,13 +51,13 @@ def main() -> int:
     else:
         f += check("twitter.extract_url", twitter.extract_url, [
             # 单条推文：x.com 与 twitter.com 域名都认
-            ("https://x.com/<user>/status/<id 隐去>",
-             "https://x.com/<user>/status/<id 隐去>"),
+            ("https://x.com/jack/status/1900000000000000001",
+             "https://x.com/jack/status/1900000000000000001"),
             ("https://twitter.com/jack/status/123",
              "https://twitter.com/jack/status/123"),
             # 从分享文本里取出链接
-            ("看看这个 https://x.com/<user>/status/<id 隐去> 有意思",
-             "https://x.com/<user>/status/<id 隐去>"),
+            ("看看这个 https://x.com/jack/status/1900000000000000001 有意思",
+             "https://x.com/jack/status/1900000000000000001"),
             # 用户主页批量
             ("https://x.com/jack", "https://x.com/jack"),
             # 系统路径不匹配
@@ -68,15 +68,15 @@ def main() -> int:
         ])
         f += check("twitter.is_profile", twitter.is_profile, [
             ("https://x.com/jack", True),
-            ("https://x.com/<user>/status/<id 隐去>", False),
+            ("https://x.com/jack/status/1900000000000000001", False),
         ])
     if instagram is None:
         print("[FAIL] instagram 模块缺失\n")
         f += 1
     else:
         f += check("instagram.extract_url", instagram.extract_url, [
-            ("https://www.instagram.com/<id 隐去>/", "https://www.instagram.com/<id 隐去>"),
-            ("https://instagram.com/<id 隐去>/", "https://instagram.com/<id 隐去>"),
+            ("https://www.instagram.com/CAbCDefGhIj/", "https://www.instagram.com/CAbCDefGhIj"),
+            ("https://instagram.com/CAbCDefGhIj/", "https://instagram.com/CAbCDefGhIj"),
             ("https://www.instagram.com/jack/", "https://www.instagram.com/jack"),
             # 系统路径不匹配
             ("https://www.instagram.com/accounts/login/", None),
@@ -84,25 +84,25 @@ def main() -> int:
         ])
         f += check("instagram.is_profile", instagram.is_profile, [
             ("https://www.instagram.com/jack", True),
-            ("https://www.instagram.com/<id 隐去>", False),
+            ("https://www.instagram.com/p/CAbCDefGhIj", False),
         ])
     if youtube is None:
         print("[FAIL] youtube 模块缺失\n")
         f += 1
     else:
         f += check("youtube.extract_url", youtube.extract_url, [
-            ("https://www.youtube.com/watch?v=<id 隐去>",
-             "https://www.youtube.com/watch?v=<id 隐去>"),
-            ("https://youtu.be/<id 隐去>", "https://youtu.be/<id 隐去>"),
+            ("https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+             "https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            ("https://youtu.be/dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ"),
             ("https://www.youtube.com/shorts/abcdefghijk",
              "https://www.youtube.com/shorts/abcdefghijk"),
-            ("https://m.youtube.com/watch?v=<id 隐去>&t=10",
-             "https://m.youtube.com/watch?v=<id 隐去>&t=10"),
+            ("https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=10",
+             "https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=10"),
             # 分享文案里取出链接（中文/标点不能吃进去）
-            ("看这个 https://youtu.be/<id 隐去> 不错吧",
-             "https://youtu.be/<id 隐去>"),
+            ("看这个 https://youtu.be/dQw4w9WgXcQ 不错吧",
+             "https://youtu.be/dQw4w9WgXcQ"),
             # 站外域名冒充
-            ("https://evil.com/youtube.com/watch?v=<id 隐去>", None),
+            ("https://evil.com/youtube.com/watch?v=dQw4w9WgXcQ", None),
             ("https://youtube.com.evil.com/watch?v=dQw4w9WgXcQ", None),
             # 频道主页不支持
             ("https://www.youtube.com/@somechannel", None),
@@ -110,36 +110,36 @@ def main() -> int:
             ("https://www.douyin.com/video/123", None),
         ])
         f += check("youtube.kind", youtube.kind, [
-            ("https://www.youtube.com/watch?v=<id 隐去>", "video"),
-            ("https://youtu.be/<id 隐去>", "video"),
+            ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "video"),
+            ("https://youtu.be/dQw4w9WgXcQ", "video"),
             ("https://www.youtube.com/shorts/abcdefghijk", "video"),
-            ("https://www.youtube.com/playlist?list=PL<id 隐去>", "playlist"),
-            ("https://www.youtube.com/watch?v=<id 隐去>&list=PL1234567890", "video+playlist"),
+            ("https://www.youtube.com/playlist?list=PLabcdefghijklmnop", "playlist"),
+            ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1234567890", "video+playlist"),
             # list=RD… 是自动生成的 Mix/电台（无限流），按单条处理
-            ("https://www.youtube.com/watch?v=<id 隐去>&list=RD<id 隐去>", "video"),
+            ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDabcdefghijk", "video"),
             ("https://www.youtube.com/@channel", None),
         ])
         f += check("youtube.should_download_playlist", lambda u: youtube.should_download_playlist(u, False), [
             # 默认：纯列表链接下整列表，watch+list 只下当前视频
-            ("https://www.youtube.com/playlist?list=PL<id 隐去>", True),
-            ("https://www.youtube.com/watch?v=<id 隐去>&list=PL1234567890", False),
-            ("https://youtu.be/<id 隐去>", False),
+            ("https://www.youtube.com/playlist?list=PLabcdefghijklmnop", True),
+            ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1234567890", False),
+            ("https://youtu.be/dQw4w9WgXcQ", False),
         ])
         f += check("youtube.should_download_playlist(want=True)",
                    lambda u: youtube.should_download_playlist(u, True), [
-            ("https://www.youtube.com/watch?v=<id 隐去>&list=PL1234567890", True),
-            ("https://youtu.be/<id 隐去>", False),
+            ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1234567890", True),
+            ("https://youtu.be/dQw4w9WgXcQ", False),
         ])
     # 兜底分支的域名白名单：站外域名必须返回 None，否则下游会把登录 Cookie 发给该 host
     note = "a" * 24                                    # 笔记 ID 形如 24 位十六进制
     f += check("douyin.extract_url", douyin.extract_url, [
-        ("https://v.douyin.com/<id 隐去>/", "https://v.douyin.com/<id 隐去>"),
+        ("https://v.douyin.com/iAbCdEfG/", "https://v.douyin.com/iAbCdEfG"),
         ("https://www.douyin.com/video/7123456789012345678",
          "https://www.douyin.com/video/7123456789012345678"),
         # 兜底仍放行同域的未覆盖路径
         ("https://www.douyin.com/user/MS4wLjABAAAA", "https://www.douyin.com/user/MS4wLjABAAAA"),
         # 站外域名冒充
-        ("https://evil.com/v.douyin.com/<id 隐去>", None),
+        ("https://evil.com/v.douyin.com/iAbCdEfG", None),
         ("https://douyin.com.evil.com/video/123", None),
     ])
     f += check("xhs.extract_url", xhs.extract_url, [
