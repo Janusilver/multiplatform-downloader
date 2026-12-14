@@ -35,5 +35,6 @@ dist/
 Thumbs.db
 .DS_Store
 error.log
+debug.log
 
 mpl_version_info.txt

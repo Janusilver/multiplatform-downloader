@@ -1,0 +1,86 @@
+name: 报告 Bug
+description: 下载失败、界面异常或平台改版导致不可用
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请**不要**粘贴 Cookie、token、密码、私人链接或未脱敏日志。安全漏洞请按 SECURITY.md 私下报告。
+  - type: input
+    id: version
+    attributes:
+      label: 程序版本
+      description: 窗口标题或 Release 版本号（例如 v1.7.0）
+      placeholder: v1.x.x
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: 运行方式
+      options:
+        - GitHub Release exe
+        - 源码运行（Windows）
+        - 源码运行（Linux CLI）
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 系统与依赖
+      description: Windows / Linux 版本，以及是否有 Chrome/Edge、ffmpeg、代理
+      placeholder: Windows 11；Edge；ffmpeg 已内置；系统代理 127.0.0.1:7890
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 涉及平台
+      options:
+        - 抖音
+        - 小红书
+        - B站
+        - YouTube
+        - X 单条推文
+        - X 用户主页批量
+        - Instagram
+        - GUI / 安装 / 更新 / 其他
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 请描述预期行为与实际结果。链接、用户名和 ID 请用假值或 <!-- 隐去 --> 替换。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开程序 v...
+        2. 粘贴（假）链接...
+        3. 点击开始下载
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏后的日志或截图
+      description: 请先删除 Cookie、token、密码、个人路径、私人链接、真实视频 ID 和作者名。
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已删除所有 Cookie、token、密码与私人链接，并确认日志已脱敏。
+          required: true
+        - label: 我已搜索现有 Issue，确认不是重复问题。
+          required: true

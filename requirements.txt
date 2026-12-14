@@ -1,0 +1,3 @@
+requests
+yt-dlp
+curl_cffi

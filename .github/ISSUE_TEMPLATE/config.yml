@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 使用问题与讨论
+    url: https://github.com/Janusilver/multiplatform-downloader/discussions
+    about: 安装、Cookie、代理、平台用法等非 Bug 问题，请到 Discussions 讨论；不要粘贴 Cookie 或私人链接。
+  - name: 私下报告安全漏洞
+    url: https://github.com/Janusilver/multiplatform-downloader/security/advisories/new
+    about: 不要在公开 Issue 披露漏洞细节、Cookie 或敏感日志。

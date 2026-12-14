@@ -1,241 +1,104 @@
-# multiplatform-downloader · Multi-Platform Watermark-Free Downloader
+# multiplatform-downloader · Local media archiver
 
-Paste a share link and download **watermark-free albums/images, Live Photos (still + motion mp4), and videos** from **Douyin / Xiaohongshu (RedNote)**, **Bilibili videos** (BV/av numbers, b23.tv, auto-merged best quality + audio), **YouTube videos** (single video / playlist, auto-merged audio), **X (Twitter)** watermark-free single tweets and user-profile media batches, and **Instagram** watermark-free posts / Reels. Six platforms, one window.
+**A ready-to-run Windows downloader.** Paste a share link and save images, galleries, Live Photos and videos from **Douyin (Chinese TikTok), Xiaohongshu (RedNote), Bilibili, YouTube, X (Twitter) and Instagram** in one local desktop window.
 
-> A personal tool for **personal archiving & learning**. Respect creators' copyright — do not redistribute watermark-free content.
+[![Latest release](https://img.shields.io/github/v/release/Janusilver/multiplatform-downloader?label=release)](https://github.com/Janusilver/multiplatform-downloader/releases/latest)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-orange)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Windows GUI](https://img.shields.io/badge/Windows-GUI-0078D4?logo=windows)](https://github.com/Janusilver/multiplatform-downloader/releases/latest)
 
-[![Build](https://img.shields.io/github/actions/workflow/status/Janusilver/multiplatform-downloader/build.yml?label=build)](https://github.com/Janusilver/multiplatform-downloader/actions)
-[![GitHub stars](https://img.shields.io/github/stars/Janusilver/multiplatform-downloader?style=flat-square)](https://github.com/Janusilver/multiplatform-downloader/stargazers)
-[![GitHub license](https://img.shields.io/badge/license-All%20Rights%20Reserved-lightgrey)](LICENSE)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python)](https://www.python.org/)
+**[⬇ Download latest Windows build](https://github.com/Janusilver/multiplatform-downloader/releases/latest) · [Quick start](#quick-start) · [FAQ](docs/FAQ.md) · [中文](README.md)**
 
-**[中文文档](README.md)**
+> Personal study, research and archiving only. Download only content you have the right to save; do not redistribute or use commercially. Downloaded media remains the property of its creators and platforms.
 
-## 📸 Screenshots
+![Main window](docs/gui-main.png)
 
-![main](docs/gui-main.png)
+## Why this project
 
-## ✨ Features
+- **Careful support for Chinese platforms**: Douyin galleries and Live Photos (cover jpg + motion mp4); Xiaohongshu originals and Live Photos; Bilibili 1080P/4K video with audio merged automatically.
+- **More than one link at a time**: paste a whole share message, a multi-line queue or a clipboard link; keep download history; batch-download X user profiles with filters.
+- **Local-first**: no project-operated server, account system, ads or telemetry. Cookies are used only with their matching platforms; see [PRIVACY.md](PRIVACY.md).
+- **Ready to run**: the Windows release bundles Python, yt-dlp, curl_cffi and ffmpeg, plus a first-run guide and a cookie-export browser extension.
 
-| Platform | Content | Cookie needed |
-|---|---|---|
-| Douyin | Watermark-free album originals, Live Photos (jpg cover + mp4), watermark-free videos | ✅ required |
-| Xiaohongshu | Watermark-free images, Live Photo mp4, videos (web streams may carry a 小红书号 watermark) | recommended (anonymous may be risk-blocked) |
-| Bilibili | Video + audio auto-merged (H.264 preferred); bare BV number accepted | ❌ 1080P works without cookies; **4K / 1080P60 needs a Premium account cookie** |
-| YouTube | Single video / Shorts / playlists; H.264 mp4 preferred, audio auto-merged | ❌ none for public videos (only members/age-restricted) |
-| X (Twitter) | Single tweets (videos/images) and user-profile batches (videos / original images, with mode filters); naturally watermark-free | recommended for single tweets; required for profile batches |
-| Instagram | Post albums / Reels; naturally watermark-free (user-profile batches currently unavailable) | recommended (anonymous usually fails) |
+## Supported platforms
 
-- ✅ **Smart link detection**: paste whole share text; links are extracted and routed to the right platform automatically
-- ✅ **Clipboard detection**: copy a link and the app auto-detects it — a hint bar appears above the input; one click adds it to the download queue
-- ✅ **Download history**: every download recorded (time / platform / link / result); view via the "History" button; persisted to `history.json`
-- ✅ **Auto-update check**: checks GitHub for new releases on startup; prompts to download when one is found
-- ✅ **Batch download**: one link per line in a txt file; built-in throttling to avoid risk control
-- ✅ Auto-retry on failure, Windows encoding handled
+| Platform | What it downloads | Cookie | Notes |
+|---|---|---|---|
+| **Douyin** | Original gallery images, Live Photos, videos | Required | Chrome or Edge is needed for the browser-signature fallback |
+| **Xiaohongshu** | Original images, Live Photo mp4, videos | Recommended | Some web-stream videos may include the creator's platform watermark; use a share link |
+| **Bilibili** | Video + audio merged, H.264 high-bitrate preferred | None up to 1080P; 4K / 1080P60 needs a Premium cookie | Forced direct connection avoids HTTP 412 through a system proxy |
+| **YouTube** | Single video, Shorts, playlists, App-shared Mix links | Usually none for public videos | A proxy is normally needed outside supported regions; playlists default to 20 items |
+| **X (Twitter)** | Single tweets; user-profile batches (videos + `name=orig` images) | Recommended for single tweets; required for profile batches | Profile batches need Chrome/Edge and a proxy; options include videos-only, images-only and a video limit |
+| **Instagram** | Single posts / Reels, all media in carousels | Required | User-profile batches are currently unavailable (platform rate limit) |
 
-## 🚀 Windows exe (no Python required)
+Where a platform exposes only a compressed preview or a watermarked stream, the tool does not fabricate a clean copy and does not bypass DRM, paywalls or access controls. Platform changes can break extractors; check the [FAQ](docs/FAQ.md).
 
-For people who don't want Python: **clone or download this repo, then double-click `release\多平台下载器.exe`**. The exe bundles Python, yt-dlp, curl_cffi and ffmpeg.
+## Quick start
 
-> ℹ️ The exe in `release\` is **v1.6.6** and covers all six platforms (Douyin / Xiaohongshu / Bilibili / YouTube / X / Instagram). The Douyin "browser fallback" parsing requires Chrome or Edge installed; if you see "browser exited right after launch", see the FAQ below.
->
-> **Recent changes**: first-run guide (checks cookies / browser / ffmpeg / proxy, one-click extension install); Bilibili 4K now prefers H.264 and no longer fails with `HTTP 412` when a system proxy is on; YouTube accepts App-shared Mix links; cookies are found next to the exe or in the project root.
->
-> **What v1.5.3 fixes over 1.5.2**: the Douyin browser fallback occasionally failed with `CDP -32000 No resource with given identifier found` (the response arrived but the browser had already reclaimed its body — an intermittent race). It now retries once with a fresh browser on this class of browser/CDP hiccup; when Douyin risk control returns a non-200 detail response (302/403) it no longer retries and instead tells you to wait a few minutes.
+1. **Download** `multiplatform-downloader.exe` from the [latest release](https://github.com/Janusilver/multiplatform-downloader/releases/latest), then verify it against that release's `SHA256SUMS.txt`:
 
-**You need these files:**
+   ```powershell
+   Get-FileHash .\multiplatform-downloader.exe -Algorithm SHA256
+   ```
 
-| File | Purpose |
-|---|---|
-| `release\多平台下载器.exe` | Main program, double-click to run |
-| `extensions\cookie-export\` | Browser extension: export Douyin / Xiaohongshu / Bilibili / YouTube / X / Instagram cookies |
-| `douyin_cookies.txt` | Douyin cookie (**required**), placed next to the exe |
-| `xhs_cookies.txt` | Xiaohongshu cookie (recommended), next to the exe |
-| `bilibili_cookies.txt` | Bilibili cookie (optional; 1080P works without it, **4K / 1080P60 requires a Premium login**), next to the exe |
-| `twitter_cookies.txt` | X cookie (recommended, login wall), next to the exe |
-| `instagram_cookies.txt` | Instagram cookie (recommended, anonymous usually fails), next to the exe |
-| `youtube_cookies.txt` | YouTube cookie (optional; public videos need none, only members / age-restricted; the extension exports the `.google.com` domain too, where the login cookies live) |
+   The exe is **not commercially code-signed**, so SmartScreen may show an unknown publisher. Download only from this repository's Releases and never disable antivirus software to run it. First launch can take several seconds because the single-file bundle is extracted.
+2. **Install the cookie-export extension**: open the app, click the guide button (Chinese label「引导」), choose the install-extension button, then open `edge://extensions/` (Chrome: `chrome://extensions/`), enable Developer mode, choose “Load unpacked” and select the opened `cookie-export` folder.
+3. **Export the cookies you need**: log in to the relevant site, click the extension icon and export. Place the txt file next to the exe and restart the app. At minimum: `douyin_cookies.txt` for Douyin, `twitter_cookies.txt` for X profile batches, and `instagram_cookies.txt` for Instagram single posts. Others are optional as listed above. Cookies normally expire after a few weeks; re-export after they stop working.
+4. **Download**: paste links into the window (whole share messages, multiple lines and clipboard detection are supported), then click the start button. Files go to `downloads/` next to the exe by default and the output folder can be changed; X profile batches use `<output folder>/<username>/`.
 
-**First run (4 steps):**
+> For CLI scripts, files go to `downloads/` next to the script. Cookie lookup checks the exe folder, its parent, or the current working directory; restart after exporting your first cookie. Troubleshooting is in [docs/FAQ.md](docs/FAQ.md) (Chinese).
 
-1. **Install the extension**: Edge `edge://extensions/` (Chrome: `chrome://extensions/`) → enable "Developer mode" (bottom left) → "Load unpacked" → pick the `cookie-export` folder
-2. **Export Douyin cookie** (required): open [douyin.com](https://www.douyin.com) logged in → click the extension icon → export → put `douyin_cookies.txt` next to the exe
-3. **Export Xiaohongshu / Bilibili cookies** (recommended): open logged-in [xiaohongshu.com](https://www.xiaohongshu.com) and [bilibili.com](https://www.bilibili.com), export each, same location. Bilibili works without cookies but caps at 1080P; **4K / 1080P60 requires a Premium account logged in before exporting**
-4. **Export X / Instagram cookies** (recommended when downloading X/IG): open logged-in [x.com](https://x.com) and [instagram.com](https://www.instagram.com), export each, same location
-5. **Double-click the exe**: paste a link, click "开始下载"; files go to `downloads\`
+## Run from source and test
 
-> 💡 Bilibili 1080P only: no cookie at all (4K / 1080P60 does need one). Douyin only: steps 1+2. Xiaohongshu works without cookies but risk control is more likely.
+Python 3.10+ is required. The GUI is fully exercised on Windows; the CLI is partly verified on Linux; macOS is untested.
 
-**⚠️ Windows SmartScreen warning**: the exe is not code-signed — click "More info" → "Run anyway".
-
-> Build it yourself: set up a venv + `ffmpeg\ffmpeg.exe` (see "Install" below), run `build.bat` → `dist\多平台下载器.exe` (~56 MB, 3–15 s startup unpacking is normal), auto-copied to `release\`.
->
-> Or skip local builds: **push a `v*` tag or trigger it manually in the Actions tab** — [GitHub Actions](.github/workflows/build.yml) builds the exe and publishes a Release.
-
-## 📦 Directory
-
-```
-multiplatform-downloader/
-├── douyin.py            # Douyin core downloader
-├── douyin_browser.py    # Douyin detail browser fallback (headless Chrome/Edge + CDP, stdlib only)
-├── xhs.py               # Xiaohongshu downloader (curl_cffi Chrome impersonation)
-├── twitter.py           # X downloader (yt-dlp wrapper)
-├── youtube.py           # YouTube downloader (yt-dlp wrapper: single video / playlist)
-├── instagram.py         # Instagram downloader (self-built private API, curl_cffi Chrome impersonation)
-├── tests/test_urls.py   # URL-recognition unit tests (offline, plain asserts)
-├── douyin.bat           # Douyin entry (double-click)
-├── xhs.bat              # Xiaohongshu entry (double-click)
-├── bilibili.bat         # Bilibili entry (double-click)
-├── youtube.bat          # YouTube entry (double-click, optional whole playlist)
-├── gui.py               # Seven-platform GUI (PyInstaller entry)
-├── build.bat            # Build entry: installs deps + runs build.py
-├── build.py             # PyInstaller script (filters out tcl interference)
-├── .github/workflows/   # build.yml: auto-release; sync-meta.yml: fills Release notes
-├── docs/                # Screenshots
-├── LICENSE              # All rights reserved (personal use)
-├── .gitignore           # Cookies / downloads / build artifacts excluded
-├── release/
-│   └── 多平台下载器.exe  # Ready-to-run exe
-├── extensions/
-│   └── cookie-export/   # Six-platform cookie export extension
-├── douyin_cookies.txt   # [PRIVATE] Douyin cookie, gitignored
-├── xhs_cookies.txt      # [PRIVATE] Xiaohongshu cookie, gitignored
-├── downloads/           # Default save directory
-└── ffmpeg/              # Portable ffmpeg (Bilibili merging)
+```powershell
+git clone https://github.com/Janusilver/multiplatform-downloader.git
+cd multiplatform-downloader
+py -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe gui.py
 ```
 
-## 🚀 Install (run from source)
+- Video/audio merging for Bilibili or YouTube needs `ffmpeg` in the project's `ffmpeg/` folder (`ffmpeg.exe` on Windows) or on PATH. Build dependencies are listed in `requirements-build.txt`.
+- Douyin and X profile batches need Chrome or Edge.
+- Offline tests never use the network, launch a browser or read real cookies:
 
-Requirements: Python 3.10+. **Fully tested on Windows only**; the Linux CLI works but only some paths are verified (see "Tested scope" below); macOS is untested (no device) and not claimed.
+  ```powershell
+  .venv\Scripts\python.exe tests\test_urls.py
+  .venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
+  ```
 
-```bash
-# 1. venv (Windows)
-python -m venv .venv
-.venv\Scripts\activate
+### Command line
 
-# Linux:
-# python -m venv .venv && source .venv/bin/activate
-
-# 2. deps (curl_cffi is used for Xiaohongshu anti-risk-control)
-pip install requests yt-dlp curl_cffi
+```powershell
+.venv\Scripts\python.exe douyin.py "share link"
+.venv\Scripts\python.exe xhs.py "share link"
+.venv\Scripts\python.exe instagram.py "post link"
+.venv\Scripts\python.exe twitter.py "single tweet link"
+.venv\Scripts\python.exe x_profile.py "https://x.com/jack" --videos-only --max 10
+.venv\Scripts\python.exe youtube.py "video or playlist link"
 ```
 
-**ffmpeg (Bilibili/YouTube merging)**: on Windows put `ffmpeg\ffmpeg.exe` in the project (or `pip install imageio-ffmpeg` and extract the exe from the package). Without ffmpeg only Bilibili/YouTube fail. On **Linux**, put an executable named `ffmpeg` (no `.exe`) into `ffmpeg/`, or install it system-wide (`apt install ffmpeg`) — the program picks the right one per platform.
+Every script supports `--help`. `x_profile.py` also accepts `--images-only`, `--ids-only`, `-o`, `-c` and `--proxy`; `--max` limits only video tweets (0 = unlimited), and profile batches need `twitter_cookies.txt`. The matching options appear below the input box in the GUI.
 
-**Tested scope**: Windows = full (YouTube / Instagram real downloads + all scripts); Linux = unit tests, all five download scripts starting, YouTube download+merge, Instagram multi-media download. **Xiaohongshu/Douyin real downloads and the GUI are untested on Linux**; macOS is untested (no device).
+## Known limitations
 
-**Chrome / Edge (Douyin needs one)**: the Douyin detail endpoint now requires a browser-made signature and refuses plain HTTP requests. The tool automatically fetches the detail once through your installed Chrome or Edge (headless, throwaway profile — your browser settings are untouched). No extra dependency, just have a browser installed.
+- **X profile batches** depend on a login cookie, a working proxy and a headless browser. Rate limits, DOM changes or expired cookies can break them; do not retry continuously. The GUI validates input and explains missing prerequisites.
+- **Instagram profile batches** are currently unavailable; single posts and Reels work.
+- Some **Xiaohongshu videos** carry the creator's platform watermark because the original source is not exposed on the web.
+- Paths, proxy settings and security software may affect browser startup. If the browser exits immediately, see [docs/FAQ.md](docs/FAQ.md) (Chinese).
+- This is a **source-available, noncommercial project**, not an OSI-approved open-source project. See the license below.
 
-## 📱 Douyin
+## Privacy, security and contributing
 
-### Step 1 (once): export the login cookie
+- [PRIVACY.md](PRIVACY.md) (Chinese): what is stored locally, what network endpoints are used and how cookies are handled.
+- [SECURITY.md](SECURITY.md) (Chinese): private vulnerability reporting. **Never paste cookies or private links into a public issue.**
+- [CONTRIBUTING.md](CONTRIBUTING.md) (Chinese): development setup, test requirements, documentation sync and PR conventions.
+- [docs/FAQ.md](docs/FAQ.md) (Chinese): SmartScreen, cookies, platform limits, ffmpeg and more.
 
-Douyin's anti-bot requires a logged-in cookie:
+## License and disclaimer
 
-1. Edge `edge://extensions/` (Chrome: `chrome://extensions/`) → enable "Developer mode" → "Load unpacked" → pick `extensions\cookie-export`
-2. Open [douyin.com](https://www.douyin.com) logged in
-3. Click the extension icon → "导出抖音 Cookie" → move `douyin_cookies.txt` to the project root
-
-### Step 2: download
-
-Double-click `douyin.bat` and paste a link, or CLI:
-
-```bash
-.venv\Scripts\python.exe douyin.py "https://v.douyin.com/<id 隐去>/"
-.venv\Scripts\python.exe douyin.py links.txt          # batch
-.venv\Scripts\python.exe douyin.py "链接" -o 目录      # custom dir
-```
-
-Without `-o`, files save to the `downloads\` folder next to the script (independent of the working directory). Albums save to `downloads\作者_描述\01.jpg ...`; Live Photo albums get a numbered `.mp4` per image.
-
-## 📕 Xiaohongshu
-
-Supports `xhslink.com` short links, `explore/{id}`, `discovery/item/{id}`, `user/profile/{uid}/{id}`. Export `xhs_cookies.txt` first (anonymous works but may be risk-blocked into a 404 page).
-
-```bash
-.venv\Scripts\python.exe xhs.py "https://xhslink.com/xxxx/"
-.venv\Scripts\python.exe xhs.py links.txt
-```
-
-- **Images**: original watermark-free via `imageList[].fileId` → `sns-img-bd.xhscdn.com` (older notes fall back to CDN token resolution)
-- **Videos**: prefers the `originVideoKey` original file; as of 2026-08 most notes no longer expose it via the web, so it falls back to the highest-quality web stream (**may carry a 小红书号 watermark**, warned in the log)
-- **Live Photos**: the embedded mp4 is downloaded for each image
-
-
-Videos auto-select the **best quality** (sorted by resolution + bitrate; H264 720p/3.4 Mbps and H265 720p/2 Mbps are both **watermark-free** — high-bitrate H264 wins). Albums use `ext_params.atlas`.
-
-## 🎬 Bilibili
-
-No cookie needed for up to 1080P. Double-click `bilibili.bat` and paste:
-
-- `BV<id 隐去>` — **bare BV number works directly**
-- `av123456`
-- `b23.tv/xxxxx`
-- Full URL `https://www.bilibili.com/video/BV...`
-
-1080p / 4K need a premium account; free users get the best available quality, merged into one mp4 with ffmpeg.
-
-## ▶️ YouTube
-
-**A proxy is required** (YouTube is blocked in mainland China; the app reads the Windows system proxy automatically, or pass `--proxy http://127.0.0.1:7890`). Public videos need no cookie; members-only / age-restricted / private videos need `youtube_cookies.txt`.
-
-```bash
-.venv\Scripts\python.exe youtube.py "https://youtu.be/<id 隐去>"                       # single
-.venv\Scripts\python.exe youtube.py "https://www.youtube.com/watch?v=<id 隐去>"        # single
-.venv\Scripts\python.exe youtube.py "https://www.youtube.com/shorts/xxxx"         # Shorts
-.venv\Scripts\python.exe youtube.py "https://www.youtube.com/playlist?list=PL<id 隐去>" # whole playlist
-.venv\Scripts\python.exe youtube.py "https://www.youtube.com/watch?v=<id 隐去>&list=PLxxx" --playlist  # this playlist
-```
-
-How links are interpreted:
-
-| Link form | Default behaviour |
-|---|---|
-| `youtu.be/<id 隐去>`, `/shorts/ID`, `/live/ID`, `watch?v=ID` | single video |
-| `watch?v=ID&list=PL…` | **current video only** (add `--playlist` for the whole list; the GUI has the matching checkbox) |
-| `playlist?list=PL…` | whole playlist, capped at `--max 20` items, saved under `downloads/<playlist title>/` |
-| `list=RD…` (auto-generated Mix/radio) | treated as a single video (endless stream) |
-| `@channel`, `/channel/`, `/c/` | unsupported, clear message |
-
-Quality prefers **H.264 + m4a** (best compatibility, usually up to 1080p) and merges to mp4 with ffmpeg; videos without H.264 fall back to best quality. `HTTP Error 403 Forbidden` means YouTube is throttling the current proxy exit IP — wait a few minutes / switch node / update yt-dlp (`pip install -U yt-dlp`) and retry.
-
-## 🐦 X / 📷 Instagram
-
-- **X**: single tweets (`/status/ID`) use yt-dlp; **user-profile batches** work in the GUI by pasting `x.com/<username>`, with video-only / images-only and video-limit options; files go to `<output folder>/<username>/` and require `twitter_cookies.txt` plus a proxy. Media are original CDN links, **naturally watermark-free**.
-- **Instagram**: self-built private API (curl_cffi Chrome TLS impersonation), supports **single items** (posts / Reels); albums / carousels **extract all media** (images + videos at once). ⚠️ **User-profile batch download is currently unavailable** (Instagram rate-limits the `web_profile_info` endpoint with 429, measured 2026-10); the tool prints a clear message.
-
-```bash
-.venv\Scripts\python.exe twitter.py "https://x.com/<user>/status/<id 隐去>"            # X single tweet
-.venv\Scripts\python.exe x_profile.py "https://x.com/jack" --videos-only              # X profile batch (needs cookie; or --images-only)
-.venv\Scripts\python.exe instagram.py "https://www.instagram.com/<id 隐去>/" # post (full album)
-.venv\Scripts\python.exe instagram.py "https://www.instagram.com/<id 隐去>/"    # Reels
-.venv\Scripts\python.exe instagram.py "https://www.instagram.com/user/" --max 10  # profile batch (currently unavailable: IG 429)
-```
-
-> **Prereq**: X now needs a logged-in cookie (anonymous may hit the login wall); IG needs a login session (anonymous usually fails) — export `twitter_cookies.txt` / `instagram_cookies.txt` via the extension, placed next to the script / exe.
->
-> **Proxy**: both platforms are hosted overseas; direct connections from China are unstable. The GUI "代理" box **auto-reads the Windows system proxy on startup** (auto-fills `127.0.0.1:7890` when Clash etc. has "system proxy" enabled) — editable / clearable; the CLI scripts auto-detect it too when `--proxy` is omitted. The four domestic platforms are unaffected and stay direct.
-
-## ❓ FAQ
-
-| Problem | Fix |
-|---|---|
-| Douyin "cookie expired / nothing parsed" | Re-export via the extension, overwrite `douyin_cookies.txt` |
-| Douyin "browser exited right after launch" / no browser found | Douyin parsing needs Chrome or Edge installed. If it is installed and you still see this, security software is blocking "unknown app → launch browser". **With Kaspersky Free, adding the project folder to exclusions does not help** (no trusted-app whitelist in the free edition); the working fix is to **move the interpreter outside the project folder** — e.g. `copy .venv E:\venvs\multiplatform-downloader`, then run `E:\venvs\multiplatform-downloader\Scripts\python.exe douyin.py "url"`; or run Douyin with a system Python (Anaconda etc.). Other platforms never launch a browser, so they are unaffected |
-| Xiaohongshu "note data fetch failed" | Bare `explore/{id}` links get risk-blocked — use a **share link** (has xsec_token, e.g. xhslink) or export `xhs_cookies.txt`; or the note is deleted |
-| Xiaohongshu video has a 小红书号 watermark | The note has no original-file source; web streams carry it — platform behavior, not bypassable |
-| Album images watermarked | Update to the latest version; new builds use watermark-free sources |
-| Bilibili ffmpeg errors | Make sure `ffmpeg\ffmpeg.exe` exists (see Install) |
-| YouTube returns `HTTP Error 403 Forbidden` | YouTube is throttling the current proxy exit IP — wait a few minutes / switch node / update yt-dlp (`pip install -U yt-dlp`); export `youtube_cookies.txt` for logged-in content. Note it **requires a proxy**; direct connections usually time out |
-| YouTube link with `&list=` downloaded only one video | By default only the current video is fetched; add `--playlist` (or tick the GUI checkbox) / use a `playlist?list=` link for the whole list |
-| exe won't start / keeps spinning | **First run** unpacks 55 MB + antivirus scans it — waiting 30–60 s is normal (busy cursor); subsequent runs take 3–15 s; check `error.log` next to the exe |
-| Rebuilt after editing code, but startup still prompts to download an update | The check compares the **version baked into the exe vs the latest GitHub release tag**; if you changed code but didn't bump `APP_VERSION` (top of gui.py) before packaging, the exe is still behind and it will keep prompting. Always bump the version and tag when you repackage |
-| X login wall / can't download | Export `twitter_cookies.txt`; X is hosted overseas — set a proxy via the GUI "代理" box or `--proxy http://127.0.0.1:7890` |
-| Instagram download fails | Export `instagram_cookies.txt` (anonymous usually fails); overseas CDN needs a proxy, same as above. Single posts work; **profile batches have been rate-limited by Instagram (429) since 2026-10 — no known workaround yet** |
-| Pasted a link but got "no XX link found" | For safety only **first-party platform hosts** are accepted (`v.douyin.com`, `xhslink.com` and the main site domains). An off-site link is rejected even if the text contains a platform domain as a substring — this keeps your login cookie from being sent to a third-party host. Short-link redirects also carry **no cookie** |
-
-## ⚠️ Disclaimer
-
-- Personal study & archiving only; **do not redistribute or commercialize watermark-free content**
-- Respect creators and platform copyright; downloaded content is for personal use
-- The tool depends on platform APIs, which may change; keep cookies private
+- Project code, extension and documentation are licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)**. Personal study, research and other noncommercial use are permitted; commercial use is not. This is not an OSI-approved open-source license; contact the maintainer for commercial permission.
+- Downloaded images, videos and Live Photos are **not part of this project** and remain the property of their creators and platforms. Keep them for personal archiving only; do not redistribute or use commercially.
+- Extractors rely on platform endpoints that may change or disappear. The software is provided without warranties; follow applicable laws and platform terms.
