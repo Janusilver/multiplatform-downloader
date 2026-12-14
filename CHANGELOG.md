@@ -2,6 +2,10 @@
 
 面向用户的版本说明以 [GitHub Releases](https://github.com/Janusilver/multiplatform-downloader/releases) 为准；这里记录尚未发布的改动和概要。
 
+## 1.7.1 — 2026-12-15
+
+- 恢复 Instagram 主页批量（CLI 与 GUI）：无头浏览器枚举主页帖子，再逐条下载帖内全部媒体；单帖 API 切换到 `www.instagram.com/api/v1` 修复旧主机返回失败。
+
 ## 1.7.0 — 2026-12-15
 
 - 新增 X 用户主页批量下载（CLI 与 GUI）：可下载主页视频和原图，支持只视频 / 只图片 / 视频数量上限。

@@ -31,7 +31,7 @@
 | **Bilibili** | Video + audio merged, H.264 high-bitrate preferred | None up to 1080P; 4K / 1080P60 needs a Premium cookie | Forced direct connection avoids HTTP 412 through a system proxy |
 | **YouTube** | Single video, Shorts, playlists, App-shared Mix links | Usually none for public videos | A proxy is normally needed outside supported regions; playlists default to 20 items |
 | **X (Twitter)** | Single tweets; user-profile batches (videos + `name=orig` images) | Recommended for single tweets; required for profile batches | Profile batches need Chrome/Edge and a proxy; options include videos-only, images-only and a video limit |
-| **Instagram** | Single posts / Reels, all media in carousels | Required | User-profile batches are currently unavailable (platform rate limit) |
+| **Instagram** | Single posts / Reels and user-profile batches (all carousel media) | Required | Profile batches enumerate posts in a headless browser, 50 items by default; need Chrome/Edge and a proxy |
 
 Where a platform exposes only a compressed preview or a watermarked stream, the tool does not fabricate a clean copy and does not bypass DRM, paywalls or access controls. Platform changes can break extractors; check the [FAQ](docs/FAQ.md).
 
@@ -63,7 +63,7 @@ py -m venv .venv
 ```
 
 - Video/audio merging for Bilibili or YouTube needs `ffmpeg` in the project's `ffmpeg/` folder (`ffmpeg.exe` on Windows) or on PATH. Build dependencies are listed in `requirements-build.txt`.
-- Douyin and X profile batches need Chrome or Edge.
+- Douyin, X and Instagram profile batches need Chrome or Edge.
 - Offline tests never use the network, launch a browser or read real cookies:
 
   ```powershell
@@ -87,7 +87,7 @@ Every script supports `--help`. `x_profile.py` also accepts `--images-only`, `--
 ## Known limitations
 
 - **X profile batches** depend on a login cookie, a working proxy and a headless browser. Rate limits, DOM changes or expired cookies can break them; do not retry continuously. The GUI validates input and explains missing prerequisites.
-- **Instagram profile batches** are currently unavailable; single posts and Reels work.
+- **Instagram profile batches** enumerate profile posts in headless Chrome/Edge and download each post's full media. They need the login cookie and proxy; private accounts, expired cookies, DOM changes or rate limits can fail. The single-post API host is now `www.instagram.com/api/v1` (the old `i.instagram.com` host failed in live testing).
 - Some **Xiaohongshu videos** carry the creator's platform watermark because the original source is not exposed on the web.
 - Paths, proxy settings and security software may affect browser startup. If the browser exits immediately, see [docs/FAQ.md](docs/FAQ.md) (Chinese).
 - Updates are only downloaded when the Release provides a SHA-256; after verification the app just opens the download folder for manual replacement, and source runs only open the release page. There is no commercial code-signing certificate yet, so SHA-256 verifies integrity, not the publisher's identity.

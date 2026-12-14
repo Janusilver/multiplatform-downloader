@@ -34,7 +34,9 @@ try:
 except (AttributeError, ValueError, OSError):
     pass
 
-_API = "https://i.instagram.com/api/v1"
+# 2026-12-15 实测：i.instagram.com 的 media/info 返回 status=fail，主页 web_profile_info 已下线；
+# www.instagram.com/api/v1 仍返回 items。用户主页改由 instagram_profile.py 用无头浏览器枚举帖子。
+_API = "https://www.instagram.com/api/v1"
 _APP_ID = "936619743392459"          # web app id，IG 私有 API 必需
 _CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 
@@ -198,7 +200,7 @@ def _download_one(item: dict, out_dir: Path, prefix: str = "", proxy: str = "") 
 
 
 def process(url: str, out_dir: Path, cookie_path: str | None = None,
-            proxy: str = "", max_items: int = 50) -> bool:
+            proxy: str = "", max_items: int = 50, cancel_event=None) -> bool:
     """下载单条帖子/Reels 或用户主页。out_dir 需已存在。至少 1 个文件落盘返回 True。"""
     out_dir.mkdir(parents=True, exist_ok=True)
     if not proxy:
@@ -212,30 +214,15 @@ def process(url: str, out_dir: Path, cookie_path: str | None = None,
         return False
     cookie = douyin.load_cookie_str(cookie_path)
     profile = is_profile(url)
+    if cancel_event is not None and cancel_event.is_set():
+        raise InterruptedError("已取消")
     try:
         if profile:
             username = url.rstrip("/").rsplit("/", 1)[-1]
-            print(f"  [*] 拉取用户主页 @{username}（上限 {max_items} 条）...")
-            try:
-                items = fetch_user_items(username, cookie, proxy, max_items)
-            except Exception as e:
-                # 2026-10-17 实测：IG 把 users/web_profile_info 限流成 429，
-                # 而 feed/user、users/{id}/info、topsearch 分别 403/403/404，主页批量暂无可用替代
-                print(f"  [!] 拉取主页失败（{e}）：IG 目前对 web_profile_info 返回 429 限流；"
-                      "单条帖子（/p/、/reel/）下载仍正常")
-                return False
-            print(f"  [*] 共 {len(items)} 条帖子")
-            user_dir = out_dir / douyin.sanitize(username)
-            user_dir.mkdir(exist_ok=True)
-            ok_all = 0
-            for item in items:
-                if _download_one(item, user_dir, proxy=proxy):
-                    ok_all += 1
-            if ok_all:
-                print(f"  [✓] 已保存 {ok_all}/{len(items)} 条 → {user_dir}")
-                return True
-            print("  [!] 主页帖子全部下载失败")
-            return False
+            import instagram_profile
+            return instagram_profile.process(
+                username, out_dir, cookie_path, proxy=proxy,
+                max_items=max_items, cancel_event=cancel_event)
         else:
             shortcode = url.rstrip("/").rsplit("/", 1)[-1]
             print(f"  [*] 获取帖子数据: {shortcode}")
