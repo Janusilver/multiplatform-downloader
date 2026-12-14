@@ -119,22 +119,23 @@ def load_cookie_str(path: str = "douyin_cookies.txt", host: str | None = None) -
     不按域名过滤就按行拼，后出现的值会覆盖真正该发的那一个。
     """
     pairs = []
-    for line in open(path, encoding="utf-8"):
-        line = line.strip()
-        if not line:
-            continue
-        if line.startswith("#HttpOnly_"):       # HttpOnly 前缀去掉，按正常行处理
-            line = line[len("#HttpOnly_"):]
-        elif line.startswith("#"):
-            continue
-        parts = line.split("\t")
-        if len(parts) < 7:
-            continue
-        if host:
-            domain = parts[0].lstrip(".").lower()
-            if not (host == domain or host.endswith("." + domain)):
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
                 continue
-        pairs.append(f"{parts[-2]}={parts[-1]}")
+            if line.startswith("#HttpOnly_"):       # HttpOnly 前缀去掉，按正常行处理
+                line = line[len("#HttpOnly_"):]
+            elif line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) < 7:
+                continue
+            if host:
+                domain = parts[0].lstrip(".").lower()
+                if not (host == domain or host.endswith("." + domain)):
+                    continue
+            pairs.append(f"{parts[-2]}={parts[-1]}")
     return "; ".join(pairs)
 
 

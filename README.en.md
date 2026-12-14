@@ -5,6 +5,7 @@
 [![Latest release](https://img.shields.io/github/v/release/Janusilver/multiplatform-downloader?label=release)](https://github.com/Janusilver/multiplatform-downloader/releases/latest)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-orange)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Tests](https://img.shields.io/github/actions/workflow/status/Janusilver/multiplatform-downloader/tests.yml?branch=main&label=tests)](https://github.com/Janusilver/multiplatform-downloader/actions/workflows/tests.yml)
 [![Windows GUI](https://img.shields.io/badge/Windows-GUI-0078D4?logo=windows)](https://github.com/Janusilver/multiplatform-downloader/releases/latest)
 
 **[⬇ Download latest Windows build](https://github.com/Janusilver/multiplatform-downloader/releases/latest) · [Quick start](#quick-start) · [FAQ](docs/FAQ.md) · [中文](README.md)**

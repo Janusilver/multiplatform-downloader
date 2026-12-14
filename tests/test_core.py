@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""关键解析/下载选项的离线回归：不联网、不启动浏览器、不使用真实 Cookie。"""
+from __future__ import annotations
+
+import hashlib
+import io
+import shutil
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import douyin
+import instagram
+import twitter
+import xhs
+import youtube
+
+try:
+    import gui
+except ImportError:
+    gui = None
+
+
+class DouyinTests(unittest.TestCase):
+    def test_best_video_picks_highest_resolution_then_bitrate(self):
+        video = {
+            "play_addr": {"url_list": ["https://example.invalid/default.mp4"]},
+            "bit_rate": [
+                {"gear_name": "low", "bit_rate": 800, "play_addr": {
+                    "height": 720, "url_list": ["https://example.invalid/low.mp4"]}},
+                {"gear_name": "high", "bit_rate": 2000, "play_addr": {
+                    "height": 1080, "url_list": ["https://example.invalid/high.mp4"]}},
+                {"gear_name": "same-res-lower", "bit_rate": 1500, "play_addr": {
+                    "height": 1080, "url_list": ["https://example.invalid/same.mp4"]}},
+            ],
+        }
+        url, gear = douyin.best_video_url(video)
+        self.assertEqual(url, "https://example.invalid/high.mp4")
+        self.assertEqual(gear, "high")
+        self.assertEqual(
+            douyin.best_video_url({"play_addr": {"url_list": ["https://example.invalid/default.mp4"]}}),
+            ("https://example.invalid/default.mp4", "default"),
+        )
+
+    def test_best_image_prefers_jpeg_original_source(self):
+        image = {"url_list": [
+            "https://example.invalid/preview.webp",
+            "https://example.invalid/original.jpeg?x=1",
+            "https://example.invalid/other.jpeg",
+        ]}
+        self.assertEqual(douyin.best_image_url(image), "https://example.invalid/original.jpeg?x=1")
+        self.assertIsNone(douyin.best_image_url({"url_list": []}))
+
+    def test_load_cookie_str_honours_host_filter(self):
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d:
+            p = Path(d) / "fake_cookies.txt"
+            p.write_text(
+                "# Netscape HTTP Cookie File\n"
+                "#HttpOnly_.douyin.com\tTRUE\t/\tTRUE\t0\tauth_token\tfake-douyin\n"
+                ".xiaohongshu.com\tTRUE\t/\tTRUE\t0\tweb_session\tfake-other\n",
+                encoding="utf-8",
+            )
+            cookie = douyin.load_cookie_str(str(p), host="www.douyin.com")
+        self.assertEqual(cookie, "auth_token=fake-douyin")
+
+    def test_temp_cookie_copy_isolated_and_unchanged_source(self):
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d:
+            src = Path(d) / "fake_cookies.txt"
+            src.write_text("# fake cookie fixture\nauth_token\tfake\n", encoding="utf-8")
+            before = hashlib.sha256(src.read_bytes()).hexdigest()
+            tmp_dir, copy = douyin.temp_cookie_copy(str(src))
+            self.assertIsNotNone(tmp_dir)
+            self.assertIsNotNone(copy)
+            try:
+                self.assertNotEqual(copy.parent, src.parent)
+                self.assertEqual(copy.read_bytes(), src.read_bytes())
+                copy.write_text("yt-dlp wrote to the copy", encoding="utf-8")
+                self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(), before)
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+        self.assertEqual(douyin.temp_cookie_copy(str(src)), (None, None))
+
+
+class TwitterTests(unittest.TestCase):
+    def test_process_sets_options_and_uses_temporary_cookie_copy(self):
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d:
+            out = Path(d) / "out"
+            cookie = Path(d) / "fake_cookies.txt"
+            cookie.write_text("# fake\n", encoding="utf-8")
+            before = hashlib.sha256(cookie.read_bytes()).hexdigest()
+            holder: dict = {}
+
+            class FakeYDL:
+                def __init__(self, opts):
+                    holder.update(opts=opts, cookie_existed=Path(opts["cookiefile"]).exists())
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def download(self, urls):
+                    holder["urls"] = urls
+                    Path(holder["opts"]["cookiefile"]).write_text("mutated", encoding="utf-8")
+
+            url = "https://x.com/jack/status/1900000000000000001"
+            with patch.object(twitter.yt_dlp, "YoutubeDL", FakeYDL), \
+                 redirect_stdout(io.StringIO()):
+                ok = twitter.process(url, out, cookie_path=str(cookie),
+                                     proxy="http://127.0.0.1:7890")
+            self.assertTrue(ok)
+            opts = holder["opts"]
+            self.assertEqual(holder["urls"], [url])
+            self.assertTrue(holder["cookie_existed"])
+            self.assertEqual(opts["format_sort"], ["res", "tbr"])
+            self.assertTrue(opts["nooverwrites"])
+            self.assertEqual(opts["proxy"], "http://127.0.0.1:7890")
+            self.assertNotEqual(Path(opts["cookiefile"]), cookie)
+            self.assertFalse(Path(opts["cookiefile"]).exists())
+            self.assertEqual(hashlib.sha256(cookie.read_bytes()).hexdigest(), before)
+
+    def test_profile_url_returns_false_without_download(self):
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d, \
+             patch.object(twitter.yt_dlp, "YoutubeDL") as ydl, \
+             redirect_stdout(io.StringIO()) as buf:
+            ok = twitter.process("https://x.com/jack", Path(d))
+        self.assertFalse(ok)
+        ydl.assert_not_called()
+        self.assertIn("X 主页批量", buf.getvalue())
+
+
+class InstagramTests(unittest.TestCase):
+    def test_extract_media_recursive_and_largest_candidate(self):
+        item = {
+            "media_type": 8,
+            "carousel_media": [
+                {"media_type": 1, "image_versions2": {"candidates": [
+                    {"width": 100, "height": 100, "url": "https://example.invalid/small.jpg"},
+                    {"width": 1080, "height": 1440, "url": "https://example.invalid/large.jpg"},
+                ]}},
+                {"media_type": 2, "video_versions": [
+                    {"width": 320, "height": 320, "url": "https://example.invalid/small.mp4"},
+                    {"width": 1280, "height": 720, "url": "https://example.invalid/large.mp4"},
+                ]},
+            ],
+        }
+        self.assertEqual(instagram.extract_media(item), [
+            ("image", "https://example.invalid/large.jpg"),
+            ("video", "https://example.invalid/large.mp4"),
+        ])
+        self.assertEqual(instagram.extract_media({"media_type": 1}), [])
+
+
+class XiaohongshuTests(unittest.TestCase):
+    def test_clean_js_and_parse_state(self):
+        raw = '{"a":undefined,"b":new Map([["k",1]]),"c":NaN,"d":Infinity}'
+        cleaned = xhs.clean_js(raw)
+        self.assertNotIn("undefined", cleaned)
+        self.assertNotIn("NaN", cleaned)
+        html = (
+            '<script>window.__INITIAL_STATE__ = '
+            '{"note":{"liked":undefined,"map":new Map([["k",1]])},"n":NaN};</script>'
+        )
+        parsed = xhs.parse_state(html)
+        self.assertIn("note", parsed)
+        self.assertIsNone(parsed["note"]["liked"])
+        self.assertEqual(parsed["note"]["map"], {})
+        self.assertIsNone(parsed["n"])
+        self.assertEqual(xhs.parse_state("no state here"), {})
+
+
+class YoutubeTests(unittest.TestCase):
+    def test_format_options_prefer_avc1_and_include_ffmpeg_when_present(self):
+        opts = youtube._fmt_opts(None)
+        self.assertIn("bv*[vcodec^=avc1]", opts["format"])
+        self.assertTrue(opts["ignoreerrors"])
+        self.assertNotIn("ffmpeg_location", opts)
+        with_ffmpeg = youtube._fmt_opts(Path("ffmpeg/ffmpeg.exe"))
+        self.assertEqual(with_ffmpeg["ffmpeg_location"], str(Path("ffmpeg/ffmpeg.exe")))
+
+
+class Var:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+@unittest.skipIf(gui is None, "tkinter 不可用，跳过 GUI 纯函数测试")
+class GuiPureFunctionTests(unittest.TestCase):
+    def test_version_compare(self):
+        self.assertTrue(gui.version_gt("1.10.0", "1.9.2"))
+        self.assertFalse(gui.version_gt("1.9.2", "1.10.0"))
+        self.assertFalse(gui.version_gt("1.7.0", "1.7.0"))
+
+    def test_classify_urls_and_mixed_share_text(self):
+        cases = [
+            ("https://www.douyin.com/video/7123456789012345678", "douyin"),
+            ("https://xhslink.com/a/abc123", "xhs"),
+            ("BV1xx411c7mD", "bili"),
+            ("https://youtu.be/dQw4w9WgXcQ", "youtube"),
+            ("https://x.com/jack", "twitter"),
+            ("https://www.instagram.com/p/CAbCDefGhIj/", "instagram"),
+            ("https://evil.example/x.com/abc", None),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(gui.classify(text)[0], expected)
+        mixed = "先看 https://x.com/jack 再看 https://youtu.be/dQw4w9WgXcQ"
+        self.assertEqual(gui.classify_all(mixed), [
+            ("twitter", "https://x.com/jack"),
+            ("youtube", "https://youtu.be/dQw4w9WgXcQ"),
+        ])
+
+    def test_x_only_checkboxes_are_mutually_exclusive(self):
+        app = SimpleNamespace(
+            x_videos_var=Var(True), x_images_var=Var(False),
+        )
+        gui.App._x_only_videos(app)
+        self.assertFalse(app.x_images_var.get())
+        app.x_images_var.value = True
+        app.x_videos_var.value = True
+        gui.App._x_only_images(app)
+        self.assertFalse(app.x_videos_var.get())
+        self.assertTrue(app.x_images_var.get())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

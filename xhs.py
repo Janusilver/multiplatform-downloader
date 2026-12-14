@@ -62,7 +62,7 @@ def clean_js(raw: str) -> str:
     raw = re.sub(r"\bundefined\b", "null", raw)
     raw = re.sub(r"\bNaN\b", "null", raw)
     raw = re.sub(r"-?Infinity", "null", raw)
-    raw = re.sub(r"new (Map|Set)\(\[[^\]]*\]\)", "{}", raw)
+    raw = re.sub(r"new (?:Map|Set)\(\[.*?\]\)", "{}", raw, flags=re.S)
     return raw
 
 
