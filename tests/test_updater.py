@@ -22,11 +22,8 @@ class FakeResponse:
         self.headers = {"Content-Length": str(len(payload))}
         self.status = status
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
+    def close(self):
+        pass
 
     def raise_for_status(self):
         if self.status >= 400:

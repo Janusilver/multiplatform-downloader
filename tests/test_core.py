@@ -32,6 +32,17 @@ except ImportError:
 
 
 class DouyinTests(unittest.TestCase):
+    def test_live_photo_candidates_normalize_watermark_and_prefer_play_url(self):
+        urls = [
+            "https://v11-weba.douyinvod.com/abc?ratio=720p",
+            "https://v26-web.douyinvod.com/abc?ratio=720p",
+            "https://www.douyin.com/aweme/v1/play/?video_id=abc&watermark=1",
+        ]
+        got = douyin.live_photo_candidates(urls)
+        self.assertEqual(got[0], "https://www.douyin.com/aweme/v1/play/?video_id=abc&watermark=0")
+        self.assertEqual(len(got), 3)
+        self.assertEqual(douyin.live_photo_candidates([urls[0], urls[0]]), [urls[0]])
+
     def test_best_video_picks_highest_resolution_then_bitrate(self):
         video = {
             "play_addr": {"url_list": ["https://example.invalid/default.mp4"]},
@@ -208,6 +219,49 @@ class YoutubeTests(unittest.TestCase):
                 youtube.process("https://youtu.be/dQw4w9WgXcQ", Path(d),
                                 cancel_event=cancel)
         fmt.assert_not_called()
+
+    def test_playlist_with_cookie_falls_back_when_no_files_despite_ignoreerrors(self):
+        """播放列表 ignoreerrors=True 吞掉错误、err=None 时，也必须按 0 文件触发去 Cookie 重试。"""
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d:
+            out = Path(d) / "out"
+            cookie = Path(d) / "fake_cookies.txt"
+            cookie.write_text("", encoding="utf-8")
+            calls = []
+
+            def fake_download(opts, _url):
+                calls.append("cookiefile" in opts)
+                if "cookiefile" not in opts:
+                    out.mkdir(exist_ok=True)
+                    (out / "video.mp4").write_bytes(b"x")
+                return None                  # ignoreerrors=True 吞掉失败时 err 就是 None
+
+            with patch.object(youtube, "_run_ytdlp", side_effect=fake_download), \
+                 patch.object(youtube, "_find_ffmpeg", return_value=None):
+                ok = youtube.process("https://www.youtube.com/playlist?list=PLabcdefghijklmnop",
+                                     out, cookie_path=str(cookie),
+                                     proxy="http://127.0.0.1:7890", playlist=True,
+                                     max_items=2)
+            self.assertTrue(ok)
+            self.assertEqual(calls, [True, False])
+
+    def test_cancel_during_ytdlp_removes_new_partial_files(self):
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d:
+            out = Path(d) / "out"
+            out.mkdir()
+            cookie = Path(d) / "fake_cookies.txt"
+            cookie.write_text("", encoding="utf-8")
+
+            def fake_download(opts, _url):
+                (out / "partial.mp4.part").write_bytes(b"partial")
+                raise InterruptedError("已取消")
+
+            with patch.object(youtube, "_run_ytdlp", side_effect=fake_download), \
+                 patch.object(youtube, "_find_ffmpeg", return_value=None):
+                with self.assertRaises(InterruptedError):
+                    youtube.process("https://youtu.be/dQw4w9WgXcQ", out,
+                                    cookie_path=str(cookie),
+                                    proxy="http://127.0.0.1:7890")
+            self.assertEqual(list(out.glob("*.part")), [])
 
 
 class Var:

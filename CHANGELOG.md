@@ -2,6 +2,14 @@
 
 面向用户的版本说明以 [GitHub Releases](https://github.com/Janusilver/multiplatform-downloader/releases) 为准；这里记录尚未发布的改动和概要。
 
+## 1.7.3 — 2026-12-15
+
+- 修复抖音实况图只下到部分 mp4 仍显示全部成功：实况视频地址按 `watermark=0` 的官方 play 地址优先、其余候选回退，且下载不再携带 Cookie/Referer；封面与动图都成功才计为完成。实测 12 张实况图全部封面 + 12/12 mp4 成功。
+- 修复 YouTube 播放列表带 Cookie 命中 SABR-only 时不回退：`ignoreerrors=True` 时按“是否落盘”触发去 Cookie 重试；取消/异常时清理新产生的 `.part/.ytdl`。
+- 修复 X 用户主页批量返回 0 条：Chrome 158 默认 `HeadlessChrome` UA 被 x.com 403，现使用普通 Chrome UA。实测主页视频 1/1、图片 49/49。
+- 修复下载更新包在真实 `curl_cffi.Response` 上崩溃（假响应测试未覆盖 context manager 差异）；改用 `closing()` 并实测下载 v1.7.2 资产 SHA-256 一致。
+- 修复取消 B站下载残留 `.part` 文件；真实 GUI 取消后状态、重试按钮与清理均正常。
+
 ## 1.7.2 — 2026-12-15
 
 - 修复批量任务“列表停在第一个、进度对不上”：同一行里的多条链接现在全部拆成任务；提示栏和任务表使用同一套链接识别与去重。

@@ -167,6 +167,17 @@ def _fmt_opts(ffmpeg: Path | None) -> dict:
     return opts
 
 
+def _run_ytdlp(opts: dict, url: str):
+    """执行一次 yt-dlp 下载；返回 DownloadError（无错误返回 None）。播放列表可能吞掉单项错误。"""
+    import yt_dlp
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([url])
+        return None
+    except yt_dlp.utils.DownloadError as e:
+        return e
+
+
 def process(url: str, out_dir: Path, cookie_path: str | None = None,
             proxy: str = "", playlist: bool = False, max_items: int = 20,
             cancel_event: threading.Event | None = None) -> bool:
@@ -231,27 +242,31 @@ def process(url: str, out_dir: Path, cookie_path: str | None = None,
 
     before = _snapshot(out_dir)
 
-    def _download(o: dict):
-        try:
-            with yt_dlp.YoutubeDL(o) as ydl:
-                ydl.download([url])
-            return None
-        except yt_dlp.utils.DownloadError as e:
-            return e
-
     try:
-        err = _download(opts)
+        err = _run_ytdlp(opts, url)
         if cancel_event is not None and cancel_event.is_set():
             raise InterruptedError("已取消")
-        if err is not None and opts.get("cookiefile"):
+        # ignoreerrors=True 的播放列表即使所有条目都失败，err 也可能是 None；按有没有新文件判断。
+        # 2026-12-15 实测：带 Cookie 播放列表 2 条都报 Requested format is not available、0 文件，
+        # 但旧逻辑只看 err 不会触发去 Cookie 回退。
+        no_files = not [p for p in (_snapshot(out_dir) - before)
+                        if not p.name.endswith((".part", ".ytdl"))]
+        need_fallback = err is not None or (want_list and no_files)
+        if need_fallback and opts.get("cookiefile"):
             # 登录态 Cookie 会触发 YouTube 的 SABR-only 实验（只下发图片流），格式全不可用；
             # 公开视频去掉 Cookie 反而能解析，所以自动回退一次。
-            print(f"  [!] 带 Cookie 下载失败: {str(err).splitlines()[0]}")
+            if err is not None:
+                print(f"  [!] 带 Cookie 下载失败: {str(err).splitlines()[0]}")
+            else:
+                print("  [!] 带 Cookie 的播放列表没有文件落盘（可能触发 SABR-only），改为去 Cookie 重试")
             print("  [*] 去掉 Cookie 重试（登录态可能触发 SABR-only 实验）...")
             opts.pop("cookiefile", None)
-            err = _download(opts)
+            err = _run_ytdlp(opts, url)
             if cancel_event is not None and cancel_event.is_set():
                 raise InterruptedError("已取消")
+    except BaseException:
+        _cleanup_partial(out_dir, before)    # 取消/异常时也清掉本次新产生的 .part/.ytdl
+        raise
     finally:
         if cookie_tmp_dir:
             shutil.rmtree(cookie_tmp_dir, ignore_errors=True)

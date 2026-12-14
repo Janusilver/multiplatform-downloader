@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
@@ -128,7 +129,8 @@ def download_verified(info: ReleaseInfo, dest_dir: Path, proxy: str | None = Non
     last_error: Exception | None = None
     for proxies in _proxy_candidates(proxy):
         try:
-            with _http_get(info.asset_url, proxies, 60, stream=True) as r:
+            # curl_cffi 的 Response 不是 context manager；用 closing() 确保连接释放。
+            with closing(_http_get(info.asset_url, proxies, 60, stream=True)) as r:
                 r.raise_for_status()
                 total_header = r.headers.get("Content-Length") or r.headers.get("content-length")
                 total = int(total_header) if total_header else (info.asset_size or 0)

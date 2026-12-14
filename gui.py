@@ -26,7 +26,7 @@ import douyin
 import cookie_health
 import updater
 
-APP_VERSION = "1.7.2"
+APP_VERSION = "1.7.3"
 
 BILI_RE = re.compile(
     r"(?:https?://(?:www\.)?bilibili\.com/[^?\s]+"
@@ -1233,9 +1233,15 @@ class App:
             opts["ffmpeg_location"] = str(ffmpeg)
         else:
             self._post("  [!] 未找到 ffmpeg，B站将无法合并音视频")
+        before = {p for p in self.out_dir.rglob("*") if p.is_file()}
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([url])
+        except BaseException:
+            # 取消或出错时 yt-dlp 可能留下 .part/.ytdl；_run 之后还要能干净重试
+            from youtube import _cleanup_partial
+            _cleanup_partial(self.out_dir, before)
+            raise
         finally:
             if tmp_dir:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
