@@ -1,6 +1,6 @@
 # multiplatform-downloader · 多平台媒体归档工具
 
-**Windows 上开箱即用的本地下载工具。** 粘贴分享链接，下载 **抖音 / 小红书 / B站 / YouTube / X (Twitter) / Instagram** 的图片、图集、实况图与视频。
+**Windows 上开箱即用的本地下载工具；Linux 可运行命令行（源码，见 [Linux 说明](docs/LINUX.md)）。** 粘贴分享链接，下载 **抖音 / 小红书 / B站 / YouTube / X (Twitter) / Instagram** 的图片、图集、实况图与视频。
 
 [![Latest release](https://img.shields.io/github/v/release/Janusilver/multiplatform-downloader?label=release)](https://github.com/Janusilver/multiplatform-downloader/releases/latest)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-orange)](LICENSE)
@@ -28,12 +28,12 @@
 
 | 平台 | 可下载内容 | Cookie | 说明 |
 |---|---|---|---|
-| **抖音** | 图集无水印原图、实况图、无水印视频 | 必需 | 需本机有 Chrome 或 Edge 做签名兜底 |
+| **抖音** | 图集无水印原图、实况图、无水印视频 | 必需 | 需本机有 Chrome / Chromium 或 Edge 做签名兜底 |
 | **小红书** | 图文原图、实况图 mp4、视频（原档优先、最高可用视频 + 独立音轨自动合并） | 建议 | 部分笔记网页流视频可能带作者号水印；请用分享链接 |
 | **B站** | 视频 + 音轨自动合并，按分辨率/帧率/码率取最高可用档 | 不登录最高 1080P；4K / 1080P60 需大会员 | 无需手动传代理，程序固定直连避免 412 |
 | **YouTube** | 单条、Shorts、播放列表、App 分享的 Mix；最高质量优先，失败可回退 H.264 兼容档 | 公开视频通常不需要 | 国内通常需代理；列表默认最多 20 条 |
-| **X (Twitter)** | 单条推文；用户主页批量（视频 + `name=orig` 原图） | 单条建议；主页批量必需 | 主页批量需 Chrome/Edge、代理；可选只视频/只图片/视频上限 |
-| **Instagram** | 单条帖子 / Reels、用户主页批量（图集全部媒体） | 必需 | 主页批量用无头浏览器枚举帖子，默认最多 50 条；需 Chrome/Edge 和代理 |
+| **X (Twitter)** | 单条推文；用户主页批量（视频 + `name=orig` 原图） | 单条建议；主页批量必需 | 主页批量需 Chrome/Chromium/Edge、代理；可选只视频/只图片/视频上限 |
+| **Instagram** | 单条帖子 / Reels、用户主页批量（图集全部媒体） | 必需 | 主页批量用无头浏览器枚举帖子，默认最多 50 条；需 Chrome/Chromium/Edge 和代理 |
 
 平台公开且当前账号可访问原始档时优先取原档；没有原档就取最高可用的视频与音轨，不把低档伪装成原画。平台只提供压缩预览或带水印流时，程序不会伪造无水印版本，也不会绕过 DRM、付费墙或访问权限。接口受平台改版影响，失败时先看 [常见问题](docs/FAQ.md)。
 
@@ -54,7 +54,9 @@
 
 ## 源码运行与测试
 
-要求 Python 3.10+。Windows 上可完整运行 GUI；Linux 可运行命令行脚本，部分功能实测；macOS 未测试。
+要求 Python 3.10+。Windows 上可完整运行 GUI；Linux 已实测离线测试与 B站真实下载（WSL2 Ubuntu 24.04），其余平台未在 Linux 实机验证，详见 [Linux 说明](docs/LINUX.md)；macOS 未测试。
+
+**Windows：**
 
 ```powershell
 git clone https://github.com/Janusilver/multiplatform-downloader.git
@@ -64,8 +66,19 @@ py -m venv .venv
 .venv\Scripts\python.exe gui.py
 ```
 
+**Linux（命令行）：**
+
+```bash
+sudo apt install -y python3 python3-venv python3-pip ffmpeg
+git clone https://github.com/Janusilver/multiplatform-downloader.git
+cd multiplatform-downloader
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python bilibili.py "BV1xx411c7mD"
+```
+
 - B站 / YouTube 音视频合并需要 `ffmpeg`：放进项目 `ffmpeg/`（Windows 为 `ffmpeg.exe`）或系统 PATH；打包依赖见 `requirements-build.txt`。
-- 抖音、X 与 Instagram 主页批量需本机 Chrome 或 Edge。
+- 抖音、X 与 Instagram 主页批量需本机 Chrome / Chromium 或 Edge。
 - 离线测试不会联网、不启动浏览器、不读取真实 Cookie：
 
   ```powershell
@@ -78,18 +91,19 @@ py -m venv .venv
 ```powershell
 .venv\Scripts\python.exe douyin.py "分享链接"
 .venv\Scripts\python.exe xhs.py "分享链接"
+.venv\Scripts\python.exe bilibili.py "BV1xx411c7mD"
 .venv\Scripts\python.exe instagram.py "帖子链接"
 .venv\Scripts\python.exe twitter.py "单条推文链接"
 .venv\Scripts\python.exe x_profile.py "https://x.com/jack" --videos-only --max 10
 .venv\Scripts\python.exe youtube.py "视频或播放列表链接"
 ```
 
-各脚本支持 `--help`。`x_profile.py` 还支持 `--images-only`、`--ids-only`、`-o`、`-c`、`--proxy`；`--max` 只限制视频推文数量（0=不限），主页批量需要 `twitter_cookies.txt`。GUI 中对应的 X 主页选项在输入框下方。
+Linux 下把 `.venv\Scripts\python.exe` 换成 `.venv/bin/python`，完整环境/命令见 [Linux 说明](docs/LINUX.md)。各脚本支持 `--help`。`bilibili.py` 接受完整链接、裸 BV/av 号与 b23.tv 短链，固定直连并用 ffmpeg 合并音视频。`x_profile.py` 还支持 `--images-only`、`--ids-only`、`-o`、`-c`、`--proxy`；`--max` 只限制视频推文数量（0=不限），主页批量需要 `twitter_cookies.txt`。GUI 中对应的 X 主页选项在输入框下方。
 
 ## 已知限制
 
 - **X 主页批量**依赖登录 Cookie、代理与无头浏览器，平台风控、页面结构或 Cookie 过期都可能让它失败；不要连续重试。GUI 会校验输入并给出明确提示。
-- **Instagram 主页批量**用无头浏览器枚举主页帖子后逐条下载，需要登录 Cookie、Chrome/Edge 和代理；私密账号、Cookie 失效、页面改版或限流都可能失败，默认最多 50 条。单帖 API 主机切换为 `www.instagram.com/api/v1`（旧 `i.instagram.com` 实测返回失败）。
+- **Instagram 主页批量**用无头浏览器枚举主页帖子后逐条下载，需要登录 Cookie、Chrome/Chromium/Edge 和代理；私密账号、Cookie 失效、页面改版或限流都可能失败，默认最多 50 条。单帖 API 主机切换为 `www.instagram.com/api/v1`（旧 `i.instagram.com` 实测返回失败）。
 - **小红书视频**只有部分入口/响应的 `originVideoKey` 会暴露原始档（优先取它，匿名备用入口可能被跳登录）；没有原档时取最高可用转码，网页流可能带作者号水印。抖音本次样本也没有暴露原档字段，最高可用档不等于原画。
 - Unicode 路径、代理与安全软件可能影响浏览器启动；若报「浏览器启动后立即退出」，见 [FAQ](docs/FAQ.md)。
 - 更新包需有 Release 提供的 SHA-256 才允许下载，校验通过后只打开发布目录由用户手动替换；源码运行只打开发布页。当前没有商业代码签名，SHA-256 只验证完整性，不代表已认证发布者身份。
