@@ -26,7 +26,7 @@
    .venv\Scripts\python.exe gui.py
    ```
 
-Linux 上可用系统 Python 运行命令行脚本；GUI 与 `.bat` 只在 Windows 完整实测。B站/YouTube 合并音视频需要 `ffmpeg`，抖音与 X 主页批量需要 Chrome 或 Edge。
+Linux 上可用系统 Python 运行命令行脚本（Ubuntu 24.04/WSL2 已实测离线测试、`bilibili.py` 与 B站真实下载；其余平台未在 Linux 实机验证，见 [docs/LINUX.md](docs/LINUX.md)）；GUI 与 `.bat` 只在 Windows 完整实测。B站/YouTube 合并音视频需要 `ffmpeg`，抖音与 X 主页批量需要 Chrome 或 Chromium。
 
 ## 提交前检查
 

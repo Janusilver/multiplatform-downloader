@@ -1,6 +1,6 @@
 # multiplatform-downloader · Local media archiver
 
-**A ready-to-run Windows downloader.** Paste a share link and save images, galleries, Live Photos and videos from **Douyin (Chinese TikTok), Xiaohongshu (RedNote), Bilibili, YouTube, X (Twitter) and Instagram** in one local desktop window.
+**A ready-to-run Windows downloader with source-run Linux CLI support (see the [Linux guide](docs/LINUX.md)).** Paste a share link and save images, galleries, Live Photos and videos from **Douyin (Chinese TikTok), Xiaohongshu (RedNote), Bilibili, YouTube, X (Twitter) and Instagram** in one local desktop window.
 
 [![Latest release](https://img.shields.io/github/v/release/Janusilver/multiplatform-downloader?label=release)](https://github.com/Janusilver/multiplatform-downloader/releases/latest)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-orange)](LICENSE)
@@ -28,12 +28,12 @@
 
 | Platform | What it downloads | Cookie | Notes |
 |---|---|---|---|
-| **Douyin** | Original gallery images, Live Photos, videos | Required | Chrome or Edge is needed for the browser-signature fallback |
+| **Douyin** | Original gallery images, Live Photos, videos | Required | Chrome, Chromium or Edge is needed for the browser-signature fallback |
 | **Xiaohongshu** | Original images, Live Photo mp4, videos (original file when exposed; best available video + standalone audio muxed) | Recommended | Some web-stream videos may include the creator's platform watermark; use a share link |
 | **Bilibili** | Video + audio merged, highest available resolution/fps/bitrate tier | None up to 1080P; 4K / 1080P60 needs a Premium cookie | Forced direct connection avoids HTTP 412 through a system proxy |
 | **YouTube** | Single video, Shorts, playlists, App-shared Mix links; best quality first with an explicit H.264 compatibility fallback | Usually none for public videos | A proxy is normally needed outside supported regions; playlists default to 20 items |
-| **X (Twitter)** | Single tweets; user-profile batches (videos + `name=orig` images) | Recommended for single tweets; required for profile batches | Profile batches need Chrome/Edge and a proxy; options include videos-only, images-only and a video limit |
-| **Instagram** | Single posts / Reels and user-profile batches (all carousel media) | Required | Profile batches enumerate posts in a headless browser, 50 items by default; need Chrome/Edge and a proxy |
+| **X (Twitter)** | Single tweets; user-profile batches (videos + `name=orig` images) | Recommended for single tweets; required for profile batches | Profile batches need Chrome/Chromium/Edge and a proxy; options include videos-only, images-only and a video limit |
+| **Instagram** | Single posts / Reels and user-profile batches (all carousel media) | Required | Profile batches enumerate posts in a headless browser, 50 items by default; need Chrome/Chromium/Edge and a proxy |
 
 When the original file is publicly available to the current account, it is preferred; otherwise the tool takes the best available video and audio and never passes a lower tier off as the original. Where a platform exposes only a compressed preview or a watermarked stream, the tool does not fabricate a clean copy and does not bypass DRM, paywalls or access controls. Platform changes can break extractors; check the [FAQ](docs/FAQ.md).
 
@@ -54,7 +54,9 @@ When the original file is publicly available to the current account, it is prefe
 
 ## Run from source and test
 
-Python 3.10+ is required. The GUI is fully exercised on Windows; the CLI is partly verified on Linux; macOS is untested.
+Python 3.10+ is required. The GUI is fully exercised on Windows. On Linux, offline tests and a real Bilibili download were verified on Ubuntu 24.04 (WSL2); other platforms were not verified on Linux hardware — see the [Linux guide](docs/LINUX.md); macOS is untested.
+
+**Windows:**
 
 ```powershell
 git clone https://github.com/Janusilver/multiplatform-downloader.git
@@ -64,8 +66,19 @@ py -m venv .venv
 .venv\Scripts\python.exe gui.py
 ```
 
+**Linux (CLI):**
+
+```bash
+sudo apt install -y python3 python3-venv python3-pip ffmpeg
+git clone https://github.com/Janusilver/multiplatform-downloader.git
+cd multiplatform-downloader
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python bilibili.py "BV1xx411c7mD"
+```
+
 - Video/audio merging for Bilibili or YouTube needs `ffmpeg` in the project's `ffmpeg/` folder (`ffmpeg.exe` on Windows) or on PATH. Build dependencies are listed in `requirements-build.txt`.
-- Douyin, X and Instagram profile batches need Chrome or Edge.
+- Douyin, X and Instagram profile batches need Chrome, Chromium or Edge.
 - Offline tests never use the network, launch a browser or read real cookies:
 
   ```powershell
@@ -78,18 +91,19 @@ py -m venv .venv
 ```powershell
 .venv\Scripts\python.exe douyin.py "share link"
 .venv\Scripts\python.exe xhs.py "share link"
+.venv\Scripts\python.exe bilibili.py "BV1xx411c7mD"
 .venv\Scripts\python.exe instagram.py "post link"
 .venv\Scripts\python.exe twitter.py "single tweet link"
 .venv\Scripts\python.exe x_profile.py "https://x.com/jack" --videos-only --max 10
 .venv\Scripts\python.exe youtube.py "video or playlist link"
 ```
 
-Every script supports `--help`. `x_profile.py` also accepts `--images-only`, `--ids-only`, `-o`, `-c` and `--proxy`; `--max` limits only video tweets (0 = unlimited), and profile batches need `twitter_cookies.txt`. The matching options appear below the input box in the GUI.
+On Linux, use `.venv/bin/python` instead of `.venv\Scripts\python.exe`; see the [Linux guide](docs/LINUX.md) for the full setup and command list. Every script supports `--help`. `bilibili.py` accepts full links, bare BV/av IDs and b23.tv short links, forces a direct connection and merges audio/video with ffmpeg. `x_profile.py` also accepts `--images-only`, `--ids-only`, `-o`, `-c` and `--proxy`; `--max` limits only video tweets (0 = unlimited), and profile batches need `twitter_cookies.txt`. The matching options appear below the input box in the GUI.
 
 ## Known limitations
 
 - **X profile batches** depend on a login cookie, a working proxy and a headless browser. Rate limits, DOM changes or expired cookies can break them; do not retry continuously. The GUI validates input and explains missing prerequisites.
-- **Instagram profile batches** enumerate profile posts in headless Chrome/Edge and download each post's full media. They need the login cookie and proxy; private accounts, expired cookies, DOM changes or rate limits can fail. The single-post API host is now `www.instagram.com/api/v1` (the old `i.instagram.com` host failed in live testing).
+- **Instagram profile batches** enumerate profile posts in headless Chrome/Chromium/Edge and download each post's full media. They need the login cookie and proxy; private accounts, expired cookies, DOM changes or rate limits can fail. The single-post API host is now `www.instagram.com/api/v1` (the old `i.instagram.com` host failed in live testing).
 - Some **Xiaohongshu videos** expose `originVideoKey` only on certain entries/responses (the anonymous fallback may redirect to login). Without an original file the tool takes the highest available transcode, which may carry the creator's watermark. Douyin's tested detail response also did not expose an original-file field: “highest available” is not “original quality”.
 - Paths, proxy settings and security software may affect browser startup. If the browser exits immediately, see [docs/FAQ.md](docs/FAQ.md) (Chinese).
 - Updates are only downloaded when the Release provides a SHA-256; after verification the app just opens the download folder for manual replacement, and source runs only open the release page. There is no commercial code-signing certificate yet, so SHA-256 verifies integrity, not the publisher's identity.

@@ -41,6 +41,9 @@ BROWSERS = (
     "/usr/bin/chromium",
     "/usr/bin/chromium-browser",
     "/usr/bin/microsoft-edge",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/microsoft-edge-stable",
+    "/snap/bin/chromium",
 )
 
 DETAIL_PATH = "/aweme/v1/web/aweme/detail/"
@@ -52,6 +55,12 @@ def find_browser() -> str | None:
     for path in BROWSERS:
         if os.path.exists(path):
             return path
+    # Linux 上浏览器可能装在非固定路径（如 /opt、用户目录、snap）；PATH 里能找到就用
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+                 "microsoft-edge", "microsoft-edge-stable"):
+        found = shutil.which(name)
+        if found:
+            return found
     return None
 
 
