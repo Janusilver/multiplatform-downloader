@@ -581,12 +581,11 @@ def process(link: str, out_dir: Path, cookie: str) -> bool:
             print(f"  [=] 已存在，跳过：{dest}")
             print("  [!] 已有文件不会自动覆盖（低画质旧文件也不会自动替换）；要取最高清请先自行删除后重跑")
             return True
-        silent_fallback = None
+        silent_candidates: list[dict] = []
         for i, cand in enumerate(videos):
             if cand["codec"] != "origin" and not cand.get("has_audio"):
                 if not audios:
-                    if silent_fallback is None:
-                        silent_fallback = cand
+                    silent_candidates.append(cand)
                     continue
                 print(f"  [*] {cand['codec']} 是纯视频轨，下载并合并最高独立音轨（不重编码）…")
                 done = _download_muxed(cand, audios, dest, out_dir)
@@ -597,13 +596,16 @@ def process(link: str, out_dir: Path, cookie: str) -> bool:
                 return True
             if i + 1 < len(videos):
                 print(f"  [!] 第{i + 1}档下载失败，尝试下一档…")
-        if silent_fallback is not None:
-            print("  [!] 未找到任何独立音轨数据，仅尝试保存最高视频轨（无声）")
-            done, _ = douyin.download(silent_fallback["url"], dest, label="无声视频",
-                                      timeout=(10, 600))
-            if done:
-                print(f"  [✓] 已保存（无声） → {dest}")
-                return True
+        if silent_candidates:
+            print("  [!] 未找到任何独立音轨数据，仅按画质顺序尝试保存纯视频档（无声）")
+            for j, cand in enumerate(silent_candidates, 1):
+                done, _ = douyin.download(cand["url"], dest, label="无声视频",
+                                          timeout=(10, 600))
+                if done:
+                    print(f"  [✓] 已保存（无声） → {dest}")
+                    return True
+                if j < len(silent_candidates):
+                    print(f"  [!] 无声档第{j}档下载失败，尝试下一档…")
         print("  [!] 视频下载失败")
         return False
     elif imgs:

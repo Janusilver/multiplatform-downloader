@@ -541,6 +541,40 @@ class XiaohongshuTests(unittest.TestCase):
         self.assertIn("未找到任何独立音轨数据", text)
         self.assertIn("无声", text)
 
+    def test_video_process_falls_back_across_silent_video_candidates(self):
+        note = {
+            "noteId": "a" * 24, "type": "video", "title": "test", "desc": "test",
+            "user": {"nickname": "tester"},
+            "video": {"media": {"stream": {"EF5": [
+                {"width": 3840, "height": 2160, "fps": 60, "videoBitrate": 2868000,
+                 "masterUrl": "https://example.invalid/4k.mp4"},
+                {"width": 1920, "height": 1080, "fps": 60, "videoBitrate": 763000,
+                 "masterUrl": "https://example.invalid/1080.mp4"}]}}},
+        }
+        called = []
+
+        def fake_download(url, target, **kwargs):
+            called.append(url)
+            if url.endswith("/4k.mp4"):
+                return False, ""
+            Path(target).write_bytes(b"1080-silent")
+            return True, "video/mp4"
+
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d, \
+             patch.object(xhs, "fetch_note", return_value=note), \
+             patch.object(xhs, "fetch_public_note", return_value={}), \
+             patch.object(xhs, "_download_muxed") as mux, \
+             patch.object(xhs.douyin, "download", side_effect=fake_download), \
+             redirect_stdout(io.StringIO()) as buf:
+            out = Path(d)
+            ok = xhs.process("https://www.xiaohongshu.com/explore/" + "a" * 24, out, "")
+            self.assertEqual((out / "tester_test.mp4").read_bytes(), b"1080-silent")
+        self.assertTrue(ok)
+        mux.assert_not_called()
+        self.assertEqual(called, ["https://example.invalid/4k.mp4",
+                                  "https://example.invalid/1080.mp4"])
+        self.assertIn("无声", buf.getvalue())
+
     def test_video_candidates_also_reads_snake_case_media_v2_stream(self):
         media_v2 = {"stream": {"EF5": [{
             "master_url": "https://example.invalid/v2-4k.mp4", "stream_desc": "v2",
@@ -597,7 +631,7 @@ class YoutubeTests(unittest.TestCase):
             cancel = threading.Event()
             cancel.set()
             with self.assertRaises(InterruptedError):
-                youtube.process("https://youtu.be/dQw4w9WgXcQ", Path(d),
+                youtube.process("https://youtu.be/abcDEF12345", Path(d),
                                 cancel_event=cancel)
         fmt.assert_not_called()
 
@@ -643,7 +677,7 @@ class YoutubeTests(unittest.TestCase):
             with patch.object(youtube, "_run_ytdlp", side_effect=fake_download), \
                  patch.object(youtube, "_find_ffmpeg", return_value=None), \
                  redirect_stdout(io.StringIO()):
-                ok = youtube.process("https://youtu.be/dQw4w9WgXcQ", out,
+                ok = youtube.process("https://youtu.be/abcDEF12345", out,
                                      cookie_path=str(cookie),
                                      proxy="http://127.0.0.1:7890")
             self.assertTrue(ok)
@@ -667,7 +701,7 @@ class YoutubeTests(unittest.TestCase):
             with patch.object(youtube, "_run_ytdlp", side_effect=fake_download), \
                  patch.object(youtube, "_find_ffmpeg", return_value=None):
                 with self.assertRaises(InterruptedError):
-                    youtube.process("https://youtu.be/dQw4w9WgXcQ", out,
+                    youtube.process("https://youtu.be/abcDEF12345", out,
                                     cookie_path=str(cookie),
                                     proxy="http://127.0.0.1:7890")
             self.assertEqual(list(out.glob("*.part")), [])
@@ -728,7 +762,7 @@ class GuiPureFunctionTests(unittest.TestCase):
             ("https://www.douyin.com/video/7123456789012345678", "douyin"),
             ("https://xhslink.com/a/abc123", "xhs"),
             ("BV1aa411c7aa", "bili"),
-            ("https://youtu.be/dQw4w9WgXcQ", "youtube"),
+            ("https://youtu.be/abcDEF12345", "youtube"),
             ("https://x.com/jack", "twitter"),
             ("https://www.instagram.com/p/CAbCDefGhIj/", "instagram"),
             ("https://evil.example/x.com/abc", None),
@@ -736,10 +770,10 @@ class GuiPureFunctionTests(unittest.TestCase):
         for text, expected in cases:
             with self.subTest(text=text):
                 self.assertEqual(gui.classify(text)[0], expected)
-        mixed = "先看 https://x.com/jack 再看 https://youtu.be/dQw4w9WgXcQ"
+        mixed = "先看 https://x.com/jack 再看 https://youtu.be/abcDEF12345"
         self.assertEqual(gui.classify_all(mixed), [
             ("twitter", "https://x.com/jack"),
-            ("youtube", "https://youtu.be/dQw4w9WgXcQ"),
+            ("youtube", "https://youtu.be/abcDEF12345"),
         ])
 
     def test_x_only_checkboxes_are_mutually_exclusive(self):
@@ -758,7 +792,7 @@ class GuiPureFunctionTests(unittest.TestCase):
         text = "\n".join([
             "https://www.instagram.com/p/CAbCDefGhIj/",
             "this is not a link",
-            "https://youtu.be/dQw4w9WgXcQ",
+            "https://youtu.be/abcDEF12345",
         ])
         tasks = gui.build_tasks(text)
         self.assertEqual([t["platform"] for t in tasks], ["instagram", None, "youtube"])
@@ -767,13 +801,13 @@ class GuiPureFunctionTests(unittest.TestCase):
         tasks[1]["status"] = gui.TASK_FAIL
         tasks[2]["status"] = gui.TASK_CANCEL
         self.assertEqual(gui.tasks_to_retry(tasks),
-                         ["this is not a link", "https://youtu.be/dQw4w9WgXcQ"])
+                         ["this is not a link", "https://youtu.be/abcDEF12345"])
 
     def test_build_tasks_matches_hint_count_for_multiple_links_per_line(self):
         """一条输入里塞多条链接时，提示栏和任务列表必须拆出同样多条（回归）。"""
         text = "\n".join([
-            "https://youtu.be/dQw4w9WgXcQ https://www.instagram.com/p/CAbCDefGhIj/",
-            "https://youtu.be/dQw4w9WgXcQ",
+            "https://youtu.be/abcDEF12345 https://www.instagram.com/p/CAbCDefGhIj/",
+            "https://youtu.be/abcDEF12345",
             "这行不是链接",
         ])
         found = gui.classify_all(text)
@@ -782,7 +816,7 @@ class GuiPureFunctionTests(unittest.TestCase):
         self.assertEqual([(t["platform"], t["url"]) for t in tasks if t["platform"]], found)
         self.assertEqual(len(tasks), 3)
         self.assertEqual([t["text"] for t in tasks[:2]],
-                         ["https://youtu.be/dQw4w9WgXcQ",
+                         ["https://youtu.be/abcDEF12345",
                           "https://www.instagram.com/p/CAbCDefGhIj"])
         self.assertEqual([t["status"] for t in tasks], [gui.TASK_WAIT] * 3)
 
@@ -860,7 +894,7 @@ class BatchTaskTests(unittest.TestCase):
     def test_progress_events_success_failure_and_unknown(self):
         text = "\n".join([
             "https://x.com/jack/status/1900000000000000001",
-            "https://youtu.be/dQw4w9WgXcQ",
+            "https://youtu.be/abcDEF12345",
             "https://www.instagram.com/p/CAbCDefGhIj/",
             "this is not a link",
         ])
@@ -895,7 +929,7 @@ class BatchTaskTests(unittest.TestCase):
         text = "\n".join([
             "https://www.douyin.com/video/7123456789012345678",
             "https://www.instagram.com/p/CAbCDefGhIj/",
-            "https://youtu.be/dQw4w9WgXcQ",
+            "https://youtu.be/abcDEF12345",
         ])
 
         def runner(platform, _url):
@@ -916,7 +950,7 @@ class BatchTaskTests(unittest.TestCase):
     def test_preset_cancel_does_not_start_any_task(self):
         cancel = FakeEvent()
         cancel.set()
-        text = "https://www.instagram.com/p/CAbCDefGhIj/\nhttps://youtu.be/dQw4w9WgXcQ"
+        text = "https://www.instagram.com/p/CAbCDefGhIj/\nhttps://youtu.be/abcDEF12345"
         tasks, events, logs, app = self._run(text, lambda *_: self.fail("不应执行"), cancel)
         self.assertEqual(app.calls, [])
         self.assertEqual(events, [
