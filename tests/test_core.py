@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import queue
 import shutil
 import sys
@@ -43,21 +44,25 @@ class DouyinTests(unittest.TestCase):
         self.assertEqual(len(got), 3)
         self.assertEqual(douyin.live_photo_candidates([urls[0], urls[0]]), [urls[0]])
 
-    def test_best_video_picks_highest_resolution_then_bitrate(self):
+    def test_best_video_picks_highest_area_then_fps_then_bitrate(self):
         video = {
             "play_addr": {"url_list": ["https://example.invalid/default.mp4"]},
             "bit_rate": [
                 {"gear_name": "low", "bit_rate": 800, "play_addr": {
                     "height": 720, "url_list": ["https://example.invalid/low.mp4"]}},
                 {"gear_name": "high", "bit_rate": 2000, "play_addr": {
-                    "height": 1080, "url_list": ["https://example.invalid/high.mp4"]}},
+                    "width": 1920, "height": 1080, "url_list": ["https://example.invalid/high.mp4"]}},
                 {"gear_name": "same-res-lower", "bit_rate": 1500, "play_addr": {
-                    "height": 1080, "url_list": ["https://example.invalid/same.mp4"]}},
+                    "width": 1920, "height": 1080, "url_list": ["https://example.invalid/same.mp4"]}},
+                {"gear_name": "high-fps", "bit_rate": 1900, "fps": 60, "play_addr": {
+                    "width": 1920, "height": 1080, "url_list": ["https://example.invalid/high-fps.mp4"]}},
+                {"gear_name": "high-fps-lower-br", "bit_rate": 1700, "fps": 60, "play_addr": {
+                    "width": 1920, "height": 1080, "url_list": ["https://example.invalid/high-fps-low-br.mp4"]}},
             ],
         }
         url, gear = douyin.best_video_url(video)
-        self.assertEqual(url, "https://example.invalid/high.mp4")
-        self.assertEqual(gear, "high")
+        self.assertEqual(url, "https://example.invalid/high-fps.mp4")
+        self.assertEqual(gear, "high-fps")
         self.assertEqual(
             douyin.best_video_url({"play_addr": {"url_list": ["https://example.invalid/default.mp4"]}}),
             ("https://example.invalid/default.mp4", "default"),
@@ -134,7 +139,7 @@ class TwitterTests(unittest.TestCase):
             opts = holder["opts"]
             self.assertEqual(holder["urls"], [url])
             self.assertTrue(holder["cookie_existed"])
-            self.assertEqual(opts["format_sort"], ["res", "tbr"])
+            self.assertEqual(opts["format_sort"], ["res", "fps", "tbr"])
             self.assertTrue(opts["nooverwrites"])
             self.assertEqual(opts["proxy"], "http://127.0.0.1:7890")
             self.assertNotEqual(Path(opts["cookiefile"]), cookie)
@@ -168,17 +173,24 @@ class InstagramTests(unittest.TestCase):
             "carousel_media": [
                 {"media_type": 1, "image_versions2": {"candidates": [
                     {"width": 100, "height": 100, "url": "https://example.invalid/small.jpg"},
-                    {"width": 1080, "height": 1440, "url": "https://example.invalid/large.jpg"},
+                    {"width": 1080, "height": 1440, "bandwidth": 1000,
+                     "url": "https://example.invalid/large-low.jpg"},
+                    {"width": 1080, "height": 1440, "bandwidth": 9000,
+                     "url": "https://example.invalid/large.jpg"},
                 ]}},
                 {"media_type": 2, "video_versions": [
                     {"width": 320, "height": 320, "url": "https://example.invalid/small.mp4"},
                     {"width": 1280, "height": 720, "url": "https://example.invalid/large.mp4"},
+                    {"width": 1280, "height": 720, "fps": 60, "bitrate": 1000000,
+                     "url": "https://example.invalid/large-60.mp4"},
+                    {"width": 1280, "height": 720, "fps": 60, "bitrate": 1500000,
+                     "url": "https://example.invalid/large-60-hi.mp4"},
                 ]},
             ],
         }
         self.assertEqual(instagram.extract_media(item), [
             ("image", "https://example.invalid/large.jpg"),
-            ("video", "https://example.invalid/large.mp4"),
+            ("video", "https://example.invalid/large-60-hi.mp4"),
         ])
         self.assertEqual(instagram.extract_media({"media_type": 1}), [])
 
@@ -251,9 +263,9 @@ class XiaohongshuTests(unittest.TestCase):
         """旧版按 EF4[0] 取会下成 720p；必须按真实分辨率/码率排序，且不偏袒某个 codec。"""
         note = {"video": {"media": {"stream": {
             "EF4": [
-                {"width": 720, "height": 1280, "fps": 60, "videoBitrate": 2375545,
+                {"width": 720, "height": 1280, "fps": 60, "videoBitrate": 2375545, "audioCodec": "aac",
                  "masterUrl": "https://example.invalid/720.mp4"},
-                {"width": 1080, "height": 1920, "fps": 30, "videoBitrate": 2646387,
+                {"width": 1080, "height": 1920, "fps": 30, "videoBitrate": 2646387, "audioCodec": "aac",
                  "masterUrl": "https://example.invalid/1080-ef4.mp4"},
             ],
             "EF5": [
@@ -269,6 +281,8 @@ class XiaohongshuTests(unittest.TestCase):
                          ["4k.mp4", "1080-ef4.mp4", "1080-ef5.mp4", "720.mp4"])
         self.assertEqual(got[0]["width"], 2160)
         self.assertEqual(got[0]["height"], 3840)
+        self.assertFalse(got[0]["has_audio"])
+        self.assertTrue(next(c for c in got if c["url"].endswith("1080-ef4.mp4"))["has_audio"])
 
         with_origin = {"video": {
             "consumer": {"originVideoKey": "origin-key"},
@@ -279,7 +293,197 @@ class XiaohongshuTests(unittest.TestCase):
         }}
         got2 = xhs.video_candidates(with_origin)
         self.assertEqual(got2[0]["codec"], "origin")
+        self.assertTrue(got2[0]["has_audio"])
         self.assertEqual(got2[1]["height"], 3840)
+
+    def test_audio_candidates_rank_and_pick_highest_independent_track(self):
+        media_v2 = {"audio_stream": {"AAC": [
+            {"master_url": "http://example.invalid/low.m4a", "stream_type": 101,
+             "avg_bitrate": 90000, "size": 100000, "audio_duration": 10238},
+            {"master_url": "http://example.invalid/high.m4a", "stream_type": 103,
+             "avg_bitrate": 194000, "size": 248000, "audio_profile": "LC"},
+            {"master_url": "http://example.invalid/mid.m4a", "stream_type": 102,
+             "size": 160000, "audio_duration": 10238},
+        ]}}
+        got = xhs.audio_candidates({"video": {"mediaV2": json.dumps(media_v2)}})
+        self.assertEqual([a["url"].rsplit("/", 1)[-1] for a in got],
+                         ["high.m4a", "mid.m4a", "low.m4a"])
+        self.assertEqual(got[0]["url"], "https://example.invalid/high.m4a")
+        self.assertEqual(got[0]["type"], 103)
+        self.assertEqual(got[0]["bitrate"], 194000)
+        self.assertGreater(got[1]["bitrate"], 100000)
+        self.assertEqual(xhs.audio_candidates({"video": {"mediaV2": "not json"}}), [])
+
+    def test_merge_responses_keeps_origin_and_highest_video_audio_without_dupes(self):
+        ef4 = {"width": 720, "height": 1280, "fps": 60, "videoBitrate": 600000,
+               "audioBitrate": 64000, "audioCodec": "aac", "size": 881028,
+               "streamDesc": "WEB_259", "masterUrl": "https://example.invalid/720.mp4"}
+        ef5_4k = {"width": 3840, "height": 2160, "fps": 60, "videoBitrate": 2868000,
+                  "size": 3657284, "streamDesc": "FMP4_2K4K_web",
+                  "masterUrl": "https://example.invalid/4k.mp4"}
+        sparse = {"video": {"media": {"stream": {"EF4": [ef4]}}}}
+        full = {"video": {"media": {"stream": {"EF4": [dict(ef4)], "EF5": [ef5_4k]}},
+                          "mediaV2": "{}"}}
+        origin = {"video": {"consumer": {"originVideoKey": "pre_post/key"},
+                            "media": {"stream": {}}}}
+        got = xhs.merge_video_candidates([sparse, full, origin])
+        self.assertEqual([c["codec"] for c in got], ["origin", "EF5", "EF4"])
+        self.assertEqual(got[1]["height"], 2160)
+        self.assertTrue(got[2]["has_audio"])
+        self.assertFalse(got[1]["has_audio"])
+
+        low = {"video": {"mediaV2": json.dumps({"audio_stream": {"AAC": [
+            {"master_url": "https://example.invalid/low.m4a", "stream_type": 101,
+             "avg_bitrate": 90000, "size": 100000}]}})}}
+        high = {"video": {"mediaV2": json.dumps({"audio_stream": {"AAC": [
+            {"master_url": "https://example.invalid/high.m4a", "stream_type": 103,
+             "avg_bitrate": 194000, "size": 248000}]}})}}
+        self.assertEqual([a["url"].rsplit("/", 1)[-1]
+                          for a in xhs.merge_audio_candidates([low, high, high])],
+                         ["high.m4a", "low.m4a"])
+
+    def test_collect_video_notes_retries_sparse_response_then_tries_origin_entry(self):
+        sparse = {"video": {"media": {"stream": {"EF4": [
+            {"width": 720, "height": 1280, "videoBitrate": 600000,
+             "audioCodec": "aac", "masterUrl": "https://example.invalid/720.mp4"}]}}}}
+        full = {"video": {"media": {"stream": {"EF5": [
+            {"width": 3840, "height": 2160, "fps": 60, "videoBitrate": 2868000,
+             "masterUrl": "https://example.invalid/4k.mp4"}]}}}}
+        origin = {"video": {"consumer": {"originVideoKey": "pre_post/key"},
+                            "media": {"stream": {}}}}
+        with patch.object(xhs, "fetch_note", return_value=full) as fetch, \
+             patch.object(xhs, "fetch_public_note", return_value=origin) as public, \
+             patch.object(xhs.time, "sleep"), redirect_stdout(io.StringIO()):
+            notes = xhs.collect_video_notes(sparse, "a" * 24, "fake", "tok", "app_share")
+        self.assertEqual(len(notes), 3)
+        fetch.assert_called_once()
+        public.assert_called_once()
+        self.assertEqual(xhs.merge_video_candidates(notes)[0]["codec"], "origin")
+
+    def test_download_muxed_downloads_both_streams_and_cleans_temporary_files(self):
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d:
+            out_dir = Path(d)
+            dest = out_dir / "final.mp4"
+            calls = []
+
+            def fake_download(url, target, **kwargs):
+                calls.append((url, Path(target).name))
+                Path(target).write_bytes(url.encode("utf-8"))
+                return True, ""
+
+            def fake_mux(video, audio, output):
+                Path(output).write_bytes(Path(video).read_bytes() + b"|" + Path(audio).read_bytes())
+                return True
+
+            video = {"url": "https://example.invalid/video.mp4"}
+            audios = [{"url": "https://example.invalid/audio.m4a"}]
+            with patch.object(xhs.douyin, "download", side_effect=fake_download), \
+                 patch.object(xhs, "_mux_video_audio", side_effect=fake_mux):
+                ok = xhs._download_muxed(video, audios, dest, out_dir)
+            self.assertTrue(ok)
+            self.assertEqual(dest.read_bytes(),
+                             b"https://example.invalid/video.mp4|https://example.invalid/audio.m4a")
+            self.assertEqual([name for _, name in calls], ["video.mp4", "audio_0.m4a"])
+            self.assertEqual(list(out_dir.glob(".xhs-mux-*")), [])
+            self.assertEqual(list(out_dir.glob("*.part*")), [])
+
+    def test_video_process_uses_mux_for_ef5_instead_of_saving_silent(self):
+        note = {
+            "noteId": "a" * 24, "type": "video", "title": "test", "desc": "test",
+            "user": {"nickname": "tester"},
+            "video": {
+                "media": {"stream": {
+                    "EF4": [{"width": 720, "height": 1280, "fps": 60, "videoBitrate": 600000,
+                             "audioCodec": "aac", "masterUrl": "https://example.invalid/720.mp4"}],
+                    "EF5": [{"width": 3840, "height": 2160, "fps": 60, "videoBitrate": 2868000,
+                             "streamDesc": "FMP4_2K4K_web",
+                             "masterUrl": "https://example.invalid/4k.mp4"}],
+                }},
+                "mediaV2": json.dumps({"audio_stream": {"AAC": [
+                    {"master_url": "https://example.invalid/audio.m4a", "stream_type": 103,
+                     "avg_bitrate": 194000, "size": 248000, "audio_duration": 10238}]}}),
+            },
+        }
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d, \
+             patch.object(xhs, "fetch_note", return_value=note), \
+             patch.object(xhs, "fetch_public_note", return_value={}), \
+             patch.object(xhs, "_download_muxed", return_value=True) as mux, \
+             patch.object(xhs.douyin, "download") as direct, \
+             redirect_stdout(io.StringIO()) as buf:
+            ok = xhs.process("https://www.xiaohongshu.com/explore/" + "a" * 24, Path(d), "")
+        self.assertTrue(ok)
+        mux.assert_called_once()
+        cand, audios, dest, _out_dir = mux.call_args.args
+        self.assertEqual(cand["height"], 2160)
+        self.assertFalse(cand["has_audio"])
+        self.assertEqual(audios[0]["url"], "https://example.invalid/audio.m4a")
+        self.assertTrue(dest.name.endswith(".mp4"))
+        direct.assert_not_called()
+        self.assertIn("纯视频轨", buf.getvalue())
+
+    def test_video_process_prefers_exposed_origin_without_fallback_request(self):
+        note = {
+            "noteId": "a" * 24, "type": "video", "title": "test", "desc": "test",
+            "user": {"nickname": "tester"},
+            "video": {
+                "consumer": {"originVideoKey": "pre_post/key"},
+                "media": {"stream": {"EF5": [
+                    {"width": 3840, "height": 2160, "fps": 60, "videoBitrate": 2868000,
+                     "masterUrl": "https://example.invalid/4k.mp4"}]}},
+            },
+        }
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d, \
+             patch.object(xhs, "fetch_note", return_value=note), \
+             patch.object(xhs, "fetch_public_note") as public, \
+             patch.object(xhs, "_download_muxed") as mux, \
+             patch.object(xhs.douyin, "download", return_value=(True, "")) as direct, \
+             redirect_stdout(io.StringIO()) as buf:
+            ok = xhs.process("https://www.xiaohongshu.com/explore/" + "a" * 24, Path(d), "")
+        self.assertTrue(ok)
+        public.assert_not_called()
+        mux.assert_not_called()
+        direct.assert_called_once()
+        self.assertEqual(direct.call_args.args[0], "https://sns-video-bd.xhscdn.com/pre_post/key")
+        self.assertIn("原始文件源", buf.getvalue())
+
+    def test_video_process_falls_back_to_embedded_audio_when_mux_fails(self):
+        note = {
+            "noteId": "a" * 24, "type": "video", "title": "test", "desc": "test",
+            "user": {"nickname": "tester"},
+            "video": {
+                "media": {"stream": {
+                    "EF4": [{"width": 1920, "height": 1080, "fps": 30, "videoBitrate": 1910000,
+                             "audioCodec": "aac", "masterUrl": "https://example.invalid/1080.mp4"}],
+                    "EF5": [{"width": 3840, "height": 2160, "fps": 60, "videoBitrate": 2868000,
+                             "masterUrl": "https://example.invalid/4k.mp4"}],
+                }},
+                "mediaV2": json.dumps({"audio_stream": {"AAC": [
+                    {"master_url": "https://example.invalid/audio.m4a", "stream_type": 103,
+                     "avg_bitrate": 194000, "size": 248000}]}}),
+            },
+        }
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d, \
+             patch.object(xhs, "fetch_note", return_value=note), \
+             patch.object(xhs, "fetch_public_note", return_value={}), \
+             patch.object(xhs, "_download_muxed", return_value=False) as mux, \
+             patch.object(xhs.douyin, "download", return_value=(True, "")) as direct, \
+             redirect_stdout(io.StringIO()):
+            ok = xhs.process("https://www.xiaohongshu.com/explore/" + "a" * 24, Path(d), "")
+        self.assertTrue(ok)
+        mux.assert_called_once()
+        direct.assert_called_once()
+        self.assertEqual(direct.call_args.args[0], "https://example.invalid/1080.mp4")
+
+    def test_video_candidates_also_reads_snake_case_media_v2_stream(self):
+        media_v2 = {"stream": {"EF5": [{
+            "master_url": "https://example.invalid/v2-4k.mp4", "stream_desc": "v2",
+            "width": 3840, "height": 2160, "fps": 60,
+            "video_bitrate": 2868000, "size": 3657284,
+        }]}}
+        got = xhs.video_candidates({"video": {"mediaV2": json.dumps(media_v2)}})
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["url"], "https://example.invalid/v2-4k.mp4")
+        self.assertFalse(got[0]["has_audio"])
 
     def test_note_reference_decodes_rednote_login_redirect_path(self):
         from urllib.parse import quote
@@ -308,11 +512,15 @@ class XiaohongshuTests(unittest.TestCase):
 
 
 class YoutubeTests(unittest.TestCase):
-    def test_format_options_prefer_avc1_and_include_ffmpeg_when_present(self):
+    def test_format_options_are_quality_first_and_h264_is_only_compat_fallback(self):
         opts = youtube._fmt_opts(None)
-        self.assertIn("bv*[vcodec^=avc1]", opts["format"])
+        self.assertEqual(opts["format"], "bv*+ba/b")
+        self.assertEqual(opts["format_sort"], ["res", "fps", "tbr"])
+        self.assertNotIn("avc1", opts["format"])
         self.assertTrue(opts["ignoreerrors"])
         self.assertNotIn("ffmpeg_location", opts)
+        compat = youtube._fmt_opts(None, compatibility=True)
+        self.assertIn("bv*[vcodec^=avc1]", compat["format"])
         with_ffmpeg = youtube._fmt_opts(Path("ffmpeg/ffmpeg.exe"))
         self.assertEqual(with_ffmpeg["ffmpeg_location"], str(Path("ffmpeg/ffmpeg.exe")))
 
@@ -349,6 +557,34 @@ class YoutubeTests(unittest.TestCase):
                                      max_items=2)
             self.assertTrue(ok)
             self.assertEqual(calls, [True, False])
+
+    def test_quality_format_falls_back_to_h264_after_cookie_and_quality_attempts_fail(self):
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d:
+            out = Path(d) / "out"
+            cookie = Path(d) / "fake_cookies.txt"
+            cookie.write_text("", encoding="utf-8")
+            calls = []
+
+            def fake_download(opts, _url):
+                calls.append((("cookiefile" in opts), opts["format"]))
+                if len(calls) < 3:
+                    return Exception("format not available")
+                out.mkdir(exist_ok=True)
+                (out / "video.mp4").write_bytes(b"x")
+                return None
+
+            with patch.object(youtube, "_run_ytdlp", side_effect=fake_download), \
+                 patch.object(youtube, "_find_ffmpeg", return_value=None), \
+                 redirect_stdout(io.StringIO()):
+                ok = youtube.process("https://youtu.be/dQw4w9WgXcQ", out,
+                                     cookie_path=str(cookie),
+                                     proxy="http://127.0.0.1:7890")
+            self.assertTrue(ok)
+            self.assertEqual(calls, [
+                (True, youtube.QUALITY_FORMAT),
+                (False, youtube.QUALITY_FORMAT),
+                (False, youtube.COMPAT_FORMAT),
+            ])
 
     def test_cancel_during_ytdlp_removes_new_partial_files(self):
         with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d:
@@ -387,6 +623,38 @@ class GuiPureFunctionTests(unittest.TestCase):
         self.assertTrue(gui.version_gt("1.10.0", "1.9.2"))
         self.assertFalse(gui.version_gt("1.9.2", "1.10.0"))
         self.assertFalse(gui.version_gt("1.7.0", "1.7.0"))
+
+    def test_bili_gui_and_bat_use_quality_first_format(self):
+        import yt_dlp
+        captured = {}
+
+        class FakeYDL:
+            def __init__(self, opts):
+                captured.update(opts)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def download(self, urls):
+                captured["urls"] = urls
+
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d, \
+             patch.object(gui, "BILI_COOKIE_PATH", Path(d) / "missing-cookies.txt"), \
+             patch.object(gui, "_ffmpeg_location", return_value=None), \
+             patch.object(yt_dlp, "YoutubeDL", FakeYDL):
+            app = SimpleNamespace(out_dir=Path(d), _post=lambda _msg: None,
+                                  _bili_hook=lambda _d: None)
+            ok = gui.App._run_bili(app, "https://www.bilibili.com/video/BV1xx411c7mD")
+        self.assertTrue(ok)
+        self.assertEqual(captured["format"], youtube.QUALITY_FORMAT)
+        self.assertEqual(captured["format_sort"], youtube.FORMAT_SORT)
+        self.assertEqual(captured["urls"], ["https://www.bilibili.com/video/BV1xx411c7mD"])
+        bat = (ROOT / "bilibili.bat").read_text(encoding="utf-8")
+        self.assertIn('-f "bv*+ba/b" --format-sort "res,fps,tbr"', bat)
+        self.assertNotIn("vcodec^=avc1", bat)
 
     def test_classify_urls_and_mixed_share_text(self):
         cases = [

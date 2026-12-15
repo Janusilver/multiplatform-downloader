@@ -173,14 +173,41 @@ def extract_media(item: dict) -> list[tuple[str, str]]:
     elif media_type == 2:
         versions = item.get("video_versions") or []
         if versions:
-            best = max(versions, key=lambda v: (v.get("width") or 0) * (v.get("height") or 0))
+            best = max(versions, key=_video_quality_key)
             out.append(("video", best["url"]))
     else:
         candidates = (item.get("image_versions2") or {}).get("candidates") or []
         if candidates:
-            best = max(candidates, key=lambda c: (c.get("width") or 0) * (c.get("height") or 0))
+            best = max(candidates, key=_image_quality_key)
             out.append(("image", best["url"]))
     return out
+
+
+def _as_num(value) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _video_quality_key(candidate: dict) -> tuple:
+    """分辨率优先，同分辨率再比帧率、码率、体积；不能只看面积让首项碰运气。"""
+    return (
+        _as_num(candidate.get("width")) * _as_num(candidate.get("height")),
+        _as_num(candidate.get("fps") or candidate.get("frame_rate")),
+        _as_num(candidate.get("bitrate") or candidate.get("avg_bitrate")
+                or candidate.get("bandwidth")),
+        _as_num(candidate.get("size") or candidate.get("filesize")),
+    )
+
+
+def _image_quality_key(candidate: dict) -> tuple:
+    """图片按像素数取最大，同尺寸时用可得的码率/体积字段做二级排序。"""
+    return (
+        _as_num(candidate.get("width")) * _as_num(candidate.get("height")),
+        _as_num(candidate.get("bitrate") or candidate.get("bandwidth")
+                or candidate.get("size")),
+    )
 
 
 def _download(url: str, dest: Path, kind: str, proxy: str = "") -> tuple[bool, str]:

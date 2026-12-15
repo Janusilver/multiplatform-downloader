@@ -1211,10 +1211,13 @@ class App:
 
     def _run_bili(self, url: str) -> bool:
         import yt_dlp
+        from youtube import FORMAT_SORT, QUALITY_FORMAT
         self.out_dir.mkdir(parents=True, exist_ok=True)
         opts = {
             "no_playlist": True,
-            "format": "bv*[vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b",
+            # 画质优先：旧版固定先挑 avc1 会在同片源有更高规格时主动降档。
+            "format": QUALITY_FORMAT,
+            "format_sort": list(FORMAT_SORT),
             "outtmpl": str(self.out_dir / "%(title)s [%(id)s].%(ext)s"),
             "quiet": True,
             "no_warnings": True,

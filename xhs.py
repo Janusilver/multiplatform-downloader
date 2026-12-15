@@ -18,11 +18,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 from curl_cffi import requests as cr
 
@@ -138,6 +141,19 @@ def is_blocked(r: cr.Response) -> bool:
     return ("/404" in str(r.url)) or ("页面不见了" in r.text[:2000])
 
 
+def _note_from_text(text: str, note_id: str) -> dict:
+    st = parse_state(text)
+    nmap = (st.get("note") or {}).get("noteDetailMap") or {}
+    first = None
+    for _k, v in nmap.items():
+        note = v.get("note") or {}
+        if first is None:
+            first = note
+        if note.get("noteId") == note_id:
+            return note
+    return first or {}
+
+
 def fetch_homepage_xsec(note_id: str, cookie: str) -> tuple[str | None, str | None]:
     """详情页缺 xsec_token 时，从首页 feed 里借该笔记的 xsecToken（只对在推荐流里的笔记有效）。"""
     try:
@@ -167,16 +183,29 @@ def fetch_note(note_id: str, cookie: str, xsec_token: str = "",
         if tok:
             print(f"  [*] 从首页 feed 借到 xsec_token，重试")
             return fetch_note(note_id, cookie, tok, src)
-    st = parse_state(r.text)
-    nmap = (st.get("note") or {}).get("noteDetailMap") or {}
-    first = None
-    for k, v in nmap.items():
-        note = v.get("note") or {}
-        if first is None:
-            first = note
-        if note.get("noteId") == note_id:
-            return note
-    return first or {}
+    return _note_from_text(r.text, note_id)
+
+
+def fetch_public_note(note_id: str, xsec_token: str,
+                      xsec_source: str = "app_share", timeout: int = 25) -> dict:
+    """匿名 rednote 详情入口；部分响应会带登录态页面没有的原始档字段。
+
+    这个入口可能被重定向到 /login，也可能只给转码流，因此只能作为补取候选的
+    最佳努力，不能拿它代替带 Cookie 的主路径。调用方仍必须用字段存在性判断原档。
+    """
+    if not xsec_token:
+        return {}
+    qs = urlencode({"xsec_token": xsec_token,
+                    "xsec_source": xsec_source or "app_share"})
+    url = f"https://www.rednote.com/discovery/item/{note_id}?{qs}"
+    try:
+        r = get(url, "", timeout=timeout)
+    except Exception as e:
+        print(f"  [i] 匿名备用入口请求失败: {e}")
+        return {}
+    if r.status_code != 200 or "/login" in str(r.url):
+        return {}
+    return _note_from_text(r.text, note_id)
 
 
 def image_token(url: str) -> str:
@@ -220,12 +249,47 @@ def _as_int(value) -> int:
         return 0
 
 
+def _media_v2(video: dict) -> dict:
+    raw = video.get("mediaV2")
+    if isinstance(raw, dict):
+        return raw
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _https(url: str) -> str:
+    return "https://" + url[len("http://"):] if url.startswith("http://") else url
+
+
+def _video_identity(c: dict) -> tuple:
+    if c["codec"] == "origin":
+        return ("origin", c["url"])
+    return (c["codec"], c["desc"], c["width"], c["height"],
+            c["fps"], c["bitrate"], c["size"])
+
+
+def _rank_video_candidates(videos: list[dict]) -> list[dict]:
+    origins = [c for c in videos if c["codec"] == "origin"]
+    ranked = [c for c in videos if c["codec"] != "origin"]
+    ranked.sort(key=lambda c: (c["width"] * c["height"], c["bitrate"],
+                               c["fps"], c["size"]), reverse=True)
+    return origins + ranked
+
+
 def video_candidates(note: dict) -> list[dict]:
     """按画质从高到低返回视频流：先原始文件源，再按分辨率、码率、帧率、体积排序。
 
     小红书 stream 的 key 顺序和数组顺序都不是画质顺序：实测同一条视频里
     EF4[0] 是 720p，而 EF5 里还有 2160×3840；也有 EF5 的 1024×1920 高于 EF4 的 720p。
     不能按 codec/列表首项取，否则会像旧版一样把 720p 当最高清。
+
+    EF5 是纯视频流（没有 audioCodec），下载后需配 audio_candidates() 的音轨，
+    不能把 EF5 直接当带音频成片保存。EF4 内嵌音轨；原始档本身已含音轨。
     """
     vid = note.get("video") or {}
     out = []
@@ -233,32 +297,215 @@ def video_candidates(note: dict) -> list[dict]:
     if key:
         out.append({"url": f"https://sns-video-bd.xhscdn.com/{key}",
                     "width": 0, "height": 0, "fps": 0, "bitrate": 0, "size": 0,
-                    "codec": "origin", "desc": "原始文件"})
-    ranked = []
+                    "codec": "origin", "desc": "原始文件", "has_audio": True})
+    ranked: list[dict] = []
+    seen = set()
+
+    def add(codec: str, it: dict, v2: bool = False) -> None:
+        if not isinstance(it, dict):
+            return
+        if v2:
+            url = it.get("master_url") or ""
+            bitrate = _as_int(it.get("video_bitrate") or it.get("avg_bitrate"))
+            desc = it.get("stream_desc") or ""
+            has_audio = bool(it.get("audio_codec")
+                             or _as_int(it.get("audio_bitrate")))
+        else:
+            url = it.get("masterUrl") or ""
+            bitrate = _as_int(it.get("videoBitrate") or it.get("avgBitrate"))
+            desc = it.get("streamDesc") or ""
+            has_audio = bool(it.get("audioCodec")
+                             or _as_int(it.get("audioBitrate")))
+        if not url:
+            return
+        cand = {
+            "url": _https(url),
+            "width": _as_int(it.get("width")),
+            "height": _as_int(it.get("height")),
+            "fps": _as_int(it.get("fps")),
+            "bitrate": bitrate,
+            "size": _as_int(it.get("size")),
+            "codec": codec,
+            "desc": desc,
+            "has_audio": has_audio,
+        }
+        ident = _video_identity(cand)
+        if ident not in seen:
+            seen.add(ident)
+            ranked.append(cand)
+
     streams = (vid.get("media") or {}).get("stream") or {}
     for codec, arr in streams.items():
         if not isinstance(arr, list):
             continue
         for it in arr:
-            if not isinstance(it, dict) or not it.get("masterUrl"):
+            add(codec, it)
+    # mediaV2 与 media.stream 偶尔一方缺档；把 snake_case 的副本也并入并按规格去重。
+    v2_streams = _media_v2(vid).get("stream") or {}
+    for codec, arr in v2_streams.items():
+        if isinstance(arr, list):
+            for it in arr:
+                add(codec, it, v2=True)
+    return out + _rank_video_candidates(ranked)
+
+
+def audio_candidates(note: dict) -> list[dict]:
+    """返回独立音轨候选（mediaV2.audio_stream），按平均码率降序。"""
+    j2 = _media_v2(note.get("video") or {})
+    out: list[dict] = []
+    seen = set()
+    for codec, arr in (j2.get("audio_stream") or {}).items():
+        if not isinstance(arr, list):
+            continue
+        for it in arr:
+            if not isinstance(it, dict):
                 continue
-            ranked.append({
-                "url": it["masterUrl"],
-                "width": _as_int(it.get("width")),
-                "height": _as_int(it.get("height")),
-                "fps": _as_int(it.get("fps")),
-                "bitrate": _as_int(it.get("videoBitrate") or it.get("avgBitrate")),
-                "size": _as_int(it.get("size")),
-                "codec": codec,
-                "desc": it.get("streamDesc") or "",
-            })
-    ranked.sort(key=lambda c: (c["width"] * c["height"], c["bitrate"], c["fps"], c["size"]),
-                reverse=True)
-    return out + ranked
+            url = it.get("master_url") or ""
+            if not url:
+                continue
+            size = _as_int(it.get("size"))
+            duration = _as_int(it.get("audio_duration"))
+            bitrate = _as_int(it.get("avg_bitrate") or it.get("audio_bitrate"))
+            if not bitrate and size and duration:
+                bitrate = int(size * 8 / (duration / 1000))
+            cand = {
+                "url": _https(url),
+                "type": _as_int(it.get("stream_type")),
+                "codec": str(codec),
+                "profile": it.get("audio_profile") or "",
+                "bitrate": bitrate,
+                "size": size,
+                "duration_ms": duration,
+            }
+            ident = (cand["type"], cand["codec"], cand["bitrate"], cand["size"])
+            if ident not in seen:
+                seen.add(ident)
+                out.append(cand)
+    out.sort(key=lambda c: (c["bitrate"], c["size"]), reverse=True)
+    return out
+
+
+def merge_video_candidates(notes: list[dict]) -> list[dict]:
+    """合并多次/多入口响应里的视频候选；同规格只留一条（签名 URL 可能每次不同）。"""
+    out: list[dict] = []
+    seen = set()
+    for note in notes:
+        for cand in video_candidates(note):
+            ident = _video_identity(cand)
+            if ident not in seen:
+                seen.add(ident)
+                out.append(cand)
+    return _rank_video_candidates(out)
+
+
+def merge_audio_candidates(notes: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    seen = set()
+    for note in notes:
+        for cand in audio_candidates(note):
+            ident = (cand["type"], cand["codec"], cand["bitrate"], cand["size"])
+            if ident not in seen:
+                seen.add(ident)
+                out.append(cand)
+    out.sort(key=lambda c: (c["bitrate"], c["size"]), reverse=True)
+    return out
+
+
+def collect_video_notes(primary: dict, note_id: str, cookie: str,
+                        xsec_token: str, xsec_source: str) -> list[dict]:
+    """补齐视频候选：EF4-only 响应重取一次；仍无原档时尝试匿名 rednote 入口。
+
+    小红书同一笔记的媒体档位会随入口/响应变化。主响应只给 EF4 时直接选档会漏掉
+    EF5；带登录 Cookie 的页面又不一定带 originVideoKey。这里只做有限补取并合并。
+    """
+    notes = [primary] if primary else []
+    if primary and not any(c["codec"] == "origin" for c in video_candidates(primary)):
+        only_ef4 = all(c["codec"] in ("origin", "EF4")
+                       for c in video_candidates(primary))
+        if only_ef4:
+            print("  [*] 本次响应只有 EF4，重新请求一次完整候选…")
+            time.sleep(0.6)
+            try:
+                again = fetch_note(note_id, cookie, xsec_token, xsec_source)
+            except Exception as e:
+                again = {}
+                print(f"  [i] 重取候选失败: {e}")
+            if again:
+                notes.append(again)
+    has_origin = any(c["codec"] == "origin"
+                     for note in notes for c in video_candidates(note))
+    if not has_origin and xsec_token:
+        print("  [*] 尝试匿名 rednote 备用入口补取原始档…")
+        anon = fetch_public_note(note_id, xsec_token, xsec_source)
+        if anon:
+            notes.append(anon)
+        else:
+            print("  [i] 匿名入口未返回笔记/原始档，沿用当前候选")
+    return notes
 
 
 def video_urls(note: dict) -> list[str]:
     return [c["url"] for c in video_candidates(note)]
+
+
+def _mux_video_audio(video: Path, audio: Path, dest: Path,
+                     ffmpeg: Path | None = None) -> bool:
+    """把纯视频与独立音轨按原码流封装进 MP4，不重编码。"""
+    if ffmpeg is None:
+        ffmpeg = douyin.find_ffmpeg(Path(__file__).resolve().parent)
+    if ffmpeg is None:
+        print("  [!] 未找到 ffmpeg，无法把纯视频轨与独立音轨合并")
+        return False
+    tmp = dest.with_name(dest.stem + ".part" + dest.suffix)
+    cmd = [str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+           "-i", str(video), "-i", str(audio),
+           "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
+           "-movflags", "+faststart", str(tmp)]
+    try:
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=600)
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"  [!] 音视频合并失败: {e}")
+            return False
+        if r.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+            detail = (r.stderr or "").strip().splitlines()
+            print(f"  [!] 音视频合并失败: {detail[-1] if detail else r.returncode}")
+            return False
+        os.replace(tmp, dest)
+        return True
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def _download_muxed(video_cand: dict, audios: list[dict],
+                    dest: Path, out_dir: Path) -> bool:
+    """下载纯视频候选，再依次尝试最高独立音轨并无损合并；临时文件全部清理。"""
+    with tempfile.TemporaryDirectory(prefix=".xhs-mux-", dir=str(out_dir)) as td:
+        work = Path(td)
+        video_path = work / "video.mp4"
+        ok, _ = douyin.download(video_cand["url"], video_path, label="视频轨",
+                                timeout=(30, 600))
+        if not ok:
+            return False
+        for j, audio in enumerate(audios):
+            audio_path = work / f"audio_{j}.m4a"
+            ok, _ = douyin.download(audio["url"], audio_path, label=f"音轨{j + 1}",
+                                    timeout=(30, 300))
+            if not ok:
+                continue
+            output = work / "output.mp4"
+            if _mux_video_audio(video_path, audio_path, output):
+                try:
+                    os.replace(output, dest)
+                    return True
+                except OSError as e:
+                    print(f"  [!] 保存合并文件失败: {e}")
+                    return False
+    return False
 
 
 def process(link: str, out_dir: Path, cookie: str) -> bool:
@@ -290,6 +537,9 @@ def process(link: str, out_dir: Path, cookie: str) -> bool:
         print("  [!] 无法识别笔记 ID")
         return False
     note = fetch_note(note_id, cookie, xsec_token, xsec_source)
+    if not note and xsec_token:
+        print("  [*] 主入口未返回笔记，尝试匿名备用入口…")
+        note = fetch_public_note(note_id, xsec_token, xsec_source)
     if not note:
         print("  [!] 笔记数据获取失败（可能被风控/需登录 Cookie/笔记已删除）")
         return False
@@ -302,7 +552,9 @@ def process(link: str, out_dir: Path, cookie: str) -> bool:
     ntype = note.get("type") or "normal"
     if ntype == "video":
         # 视频笔记（imageList 里的 1 张是封面，不下载）
-        videos = video_candidates(note)
+        notes = collect_video_notes(note, note_id, cookie, xsec_token, xsec_source)
+        videos = merge_video_candidates(notes)
+        audios = merge_audio_candidates(notes)
         if not videos:
             print("  [!] 未找到视频地址")
             return False
@@ -315,20 +567,43 @@ def process(link: str, out_dir: Path, cookie: str) -> bool:
             br = f" {chosen['bitrate'] / 1_000_000:.1f}Mbps" if chosen["bitrate"] else ""
             fps = f" {chosen['fps']}fps" if chosen["fps"] else ""
             tag = f"{chosen['codec']}/{chosen['desc']}" if chosen["desc"] else chosen["codec"]
-            print(f"  [*] 选流: {chosen['width']}×{chosen['height']}{fps}{br}（{tag}）")
+            audio_note = ""
+            if not chosen.get("has_audio"):
+                if audios:
+                    a = audios[0]
+                    audio_note = f"；纯视频轨，将配独立音轨 {a['codec']} {a['bitrate'] / 1000:.0f}kbps"
+                else:
+                    audio_note = "；纯视频轨，响应中无独立音轨"
+            print(f"  [*] 选流: {chosen['width']}×{chosen['height']}{fps}{br}（{tag}{audio_note}）")
         else:
             print("  [*] 选流: 原始文件源")
         if dest.exists() and dest.stat().st_size > 0:
             print(f"  [=] 已存在，跳过：{dest}")
-            print("  [!] 旧版下载的 720p 不会自动替换；要取最高清请先删除该文件后重跑")
+            print("  [!] 已有文件不会自动覆盖（低画质旧文件也不会自动替换）；要取最高清请先自行删除后重跑")
             return True
+        silent_fallback = None
         for i, cand in enumerate(videos):
-            done, _ = douyin.download(cand["url"], dest, label="视频", timeout=(10, 600))
+            if cand["codec"] != "origin" and not cand.get("has_audio"):
+                if not audios:
+                    if silent_fallback is None:
+                        silent_fallback = cand
+                    continue
+                print(f"  [*] {cand['codec']} 是纯视频轨，下载并合并最高独立音轨（不重编码）…")
+                done = _download_muxed(cand, audios, dest, out_dir)
+            else:
+                done, _ = douyin.download(cand["url"], dest, label="视频", timeout=(10, 600))
             if done:
                 print(f"  [✓] 已保存 → {dest}")
                 return True
             if i + 1 < len(videos):
                 print(f"  [!] 第{i + 1}档下载失败，尝试下一档…")
+        if silent_fallback is not None:
+            print("  [!] 未找到任何独立音轨数据，仅尝试保存最高视频轨（无声）")
+            done, _ = douyin.download(silent_fallback["url"], dest, label="无声视频",
+                                      timeout=(10, 600))
+            if done:
+                print(f"  [✓] 已保存（无声） → {dest}")
+                return True
         print("  [!] 视频下载失败")
         return False
     elif imgs:

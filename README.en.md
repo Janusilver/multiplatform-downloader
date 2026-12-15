@@ -18,6 +18,7 @@
 ## Why this project
 
 - **Careful support for Chinese platforms**: Douyin galleries and Live Photos (cover jpg + motion mp4); Xiaohongshu originals and Live Photos; Bilibili 1080P/4K video with audio merged automatically.
+- **Quality first**: Xiaohongshu prefers the original file when `originVideoKey` is exposed; otherwise it ranks actual resolution/fps/bitrate and muxes the best video-only EF5 tier with the highest standalone AAC track. YouTube and Bilibili no longer default to H.264; YouTube explicitly falls back to a compatible format only if the quality-first format fails. Douyin saves the highest available transcoded tier and does not label it as the original.
 - **Visible batch progress**: paste a whole share message, a multi-line queue or a clipboard link; each task shows waiting / running / succeeded / failed / cancelled; cancel the current batch or retry only unfinished items. Download history and X profile batches with filters are included.
 - **Local-first**: no project-operated server, account system, ads or telemetry. Cookies are used only with their matching platforms; see [PRIVACY.md](PRIVACY.md).
 - **Ready to run**: the Windows release bundles Python, yt-dlp, curl_cffi and ffmpeg, plus a first-run guide and a cookie-export browser extension.
@@ -28,13 +29,13 @@
 | Platform | What it downloads | Cookie | Notes |
 |---|---|---|---|
 | **Douyin** | Original gallery images, Live Photos, videos | Required | Chrome or Edge is needed for the browser-signature fallback |
-| **Xiaohongshu** | Original images, Live Photo mp4, videos | Recommended | Some web-stream videos may include the creator's platform watermark; use a share link |
-| **Bilibili** | Video + audio merged, H.264 high-bitrate preferred | None up to 1080P; 4K / 1080P60 needs a Premium cookie | Forced direct connection avoids HTTP 412 through a system proxy |
-| **YouTube** | Single video, Shorts, playlists, App-shared Mix links | Usually none for public videos | A proxy is normally needed outside supported regions; playlists default to 20 items |
+| **Xiaohongshu** | Original images, Live Photo mp4, videos (original file when exposed; best available video + standalone audio muxed) | Recommended | Some web-stream videos may include the creator's platform watermark; use a share link |
+| **Bilibili** | Video + audio merged, highest available resolution/fps/bitrate tier | None up to 1080P; 4K / 1080P60 needs a Premium cookie | Forced direct connection avoids HTTP 412 through a system proxy |
+| **YouTube** | Single video, Shorts, playlists, App-shared Mix links; best quality first with an explicit H.264 compatibility fallback | Usually none for public videos | A proxy is normally needed outside supported regions; playlists default to 20 items |
 | **X (Twitter)** | Single tweets; user-profile batches (videos + `name=orig` images) | Recommended for single tweets; required for profile batches | Profile batches need Chrome/Edge and a proxy; options include videos-only, images-only and a video limit |
 | **Instagram** | Single posts / Reels and user-profile batches (all carousel media) | Required | Profile batches enumerate posts in a headless browser, 50 items by default; need Chrome/Edge and a proxy |
 
-Where a platform exposes only a compressed preview or a watermarked stream, the tool does not fabricate a clean copy and does not bypass DRM, paywalls or access controls. Platform changes can break extractors; check the [FAQ](docs/FAQ.md).
+When the original file is publicly available to the current account, it is preferred; otherwise the tool takes the best available video and audio and never passes a lower tier off as the original. Where a platform exposes only a compressed preview or a watermarked stream, the tool does not fabricate a clean copy and does not bypass DRM, paywalls or access controls. Platform changes can break extractors; check the [FAQ](docs/FAQ.md).
 
 ## Quick start
 
@@ -89,7 +90,7 @@ Every script supports `--help`. `x_profile.py` also accepts `--images-only`, `--
 
 - **X profile batches** depend on a login cookie, a working proxy and a headless browser. Rate limits, DOM changes or expired cookies can break them; do not retry continuously. The GUI validates input and explains missing prerequisites.
 - **Instagram profile batches** enumerate profile posts in headless Chrome/Edge and download each post's full media. They need the login cookie and proxy; private accounts, expired cookies, DOM changes or rate limits can fail. The single-post API host is now `www.instagram.com/api/v1` (the old `i.instagram.com` host failed in live testing).
-- Some **Xiaohongshu videos** carry the creator's platform watermark because the original source is not exposed on the web.
+- Some **Xiaohongshu videos** expose `originVideoKey` only on certain entries/responses (the anonymous fallback may redirect to login). Without an original file the tool takes the highest available transcode, which may carry the creator's watermark. Douyin's tested detail response also did not expose an original-file field: “highest available” is not “original quality”.
 - Paths, proxy settings and security software may affect browser startup. If the browser exits immediately, see [docs/FAQ.md](docs/FAQ.md) (Chinese).
 - Updates are only downloaded when the Release provides a SHA-256; after verification the app just opens the download folder for manual replacement, and source runs only open the release page. There is no commercial code-signing certificate yet, so SHA-256 verifies integrity, not the publisher's identity.
 - This is a **source-available, noncommercial project**, not an OSI-approved open-source project. See the license below.

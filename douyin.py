@@ -211,7 +211,8 @@ def best_video_url(video: dict) -> tuple[str, str]:
     """挑最高画质，返回 (url, 档位名)。
 
     不能直接用 play_addr.url_list[0]：它只是默认档，实测同一条作品 play_addr 是 540p，
-    而 bit_rate 里有 normal_1080_0（1080x1920）。按 (height, 平均码率) 降序取第一个。
+    而 bit_rate 里有 normal_1080_0（1080x1920）。先比像素总数，再比帧率、平均码率；
+    Douyin web detail 目前不暴露原档字段，这里只能取它返回的最高可用转码档。
     """
     cands = []
     for b in video.get("bit_rate") or []:
@@ -219,7 +220,11 @@ def best_video_url(video: dict) -> tuple[str, str]:
         urls = addr.get("url_list") or []
         if urls:
             label = b.get("gear_name") or f"{addr.get('height') or '?'}p"
-            cands.append(((addr.get("height") or 0, b.get("bit_rate") or 0), urls[0], label))
+            width = addr.get("width") or 0
+            height = addr.get("height") or 0
+            area = width * height if width else height * height
+            fps = b.get("fps") or addr.get("fps") or video.get("fps") or 0
+            cands.append(((area, fps, b.get("bit_rate") or 0), urls[0], label))
     if cands:
         cands.sort(key=lambda c: c[0], reverse=True)
         return cands[0][1], cands[0][2]
