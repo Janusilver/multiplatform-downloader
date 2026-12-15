@@ -247,6 +247,65 @@ class XiaohongshuTests(unittest.TestCase):
         self.assertIsNone(parsed["n"])
         self.assertEqual(xhs.parse_state("no state here"), {})
 
+    def test_video_candidates_rank_by_resolution_then_bitrate(self):
+        """旧版按 EF4[0] 取会下成 720p；必须按真实分辨率/码率排序，且不偏袒某个 codec。"""
+        note = {"video": {"media": {"stream": {
+            "EF4": [
+                {"width": 720, "height": 1280, "fps": 60, "videoBitrate": 2375545,
+                 "masterUrl": "https://example.invalid/720.mp4"},
+                {"width": 1080, "height": 1920, "fps": 30, "videoBitrate": 2646387,
+                 "masterUrl": "https://example.invalid/1080-ef4.mp4"},
+            ],
+            "EF5": [
+                {"width": 2160, "height": 3840, "fps": 60, "videoBitrate": 6562990,
+                 "masterUrl": "https://example.invalid/4k.mp4"},
+                {"width": 1080, "height": 1920, "fps": 60, "videoBitrate": 539654,
+                 "masterUrl": "https://example.invalid/1080-ef5.mp4"},
+            ],
+            "EF6": [],
+        }}}}
+        got = xhs.video_candidates(note)
+        self.assertEqual([c["url"].rsplit("/", 1)[-1] for c in got],
+                         ["4k.mp4", "1080-ef4.mp4", "1080-ef5.mp4", "720.mp4"])
+        self.assertEqual(got[0]["width"], 2160)
+        self.assertEqual(got[0]["height"], 3840)
+
+        with_origin = {"video": {
+            "consumer": {"originVideoKey": "origin-key"},
+            "media": {"stream": {"EF5": [
+                {"width": 2160, "height": 3840, "videoBitrate": 6562990,
+                 "masterUrl": "https://example.invalid/4k.mp4"},
+            ]}},
+        }}
+        got2 = xhs.video_candidates(with_origin)
+        self.assertEqual(got2[0]["codec"], "origin")
+        self.assertEqual(got2[1]["height"], 3840)
+
+    def test_note_reference_decodes_rednote_login_redirect_path(self):
+        from urllib.parse import quote
+        nid = "0123456789abcdef01234567"
+        target = (f"https://www.rednote.com/discovery/item/{nid}"
+                  "?xsec_token=tok123&xsec_source=app_share")
+        login = "https://www.rednote.com/login?redirectPath=" + quote(target)
+        self.assertEqual(xhs.note_reference(login), (nid, "tok123", "app_share"))
+
+    def test_resolve_short_link_reads_redirect_history_before_rednote_login(self):
+        nid = "0123456789abcdef01234567"
+        hist = [
+            SimpleNamespace(url="https://xhslink.com/o/abc123"),
+            SimpleNamespace(url=(f"https://www.xiaohongshu.com/discovery/item/{nid}"
+                                 "?xsec_token=tok123&xsec_source=app_share")),
+            SimpleNamespace(url=(f"https://www.rednote.com/discovery/item/{nid}"
+                                 "?xsec_token=tok123&xsec_source=app_share")),
+            SimpleNamespace(url="https://www.rednote.com/login?redirectPath=%2Flogin"),
+        ]
+        final = "https://www.rednote.com/login?redirectPath=%2Flogin"
+        resp = SimpleNamespace(url=final, history=hist)
+        with patch.object(xhs, "get", return_value=resp) as get:
+            got = xhs.resolve_short_link("https://xhslink.com/o/abc123")
+        self.assertEqual(got, (final, nid, "tok123", "app_share"))
+        self.assertEqual(get.call_count, 1)
+
 
 class YoutubeTests(unittest.TestCase):
     def test_format_options_prefer_avc1_and_include_ffmpeg_when_present(self):

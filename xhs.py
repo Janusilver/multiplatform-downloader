@@ -22,6 +22,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from curl_cffi import requests as cr
 
@@ -29,12 +30,13 @@ import douyin  # 复用 UA / host_allowed / load_cookie_str / sanitize / downloa
 
 UA = douyin.UA
 URL_RE = re.compile(
-    r"https?://(?:xhslink\.com/\S+"
-    r"|(?:www\.)?xiaohongshu\.com/(?:explore|discovery/item)/[0-9a-f]{20,}\S*"
-    r"|(?:www\.)?xiaohongshu\.com/user/profile/[0-9a-z]+/[0-9a-f]{20,}\S*)"
+    r"https?://(?:xhslink\.(?:com|cn)/\S+"
+    r"|(?:www\.)?(?:xiaohongshu|rednote)\.com/(?:explore|discovery/item)/[0-9a-f]{20,}\S*"
+    r"|(?:www\.)?(?:xiaohongshu|rednote)\.com/user/profile/[0-9a-z]+/[0-9a-f]{20,}\S*)"
 )
 ID_RE = re.compile(r"/(?:explore|item|profile/[0-9a-z]+)/([0-9a-f]{20,})")
-HOSTS = ("xhslink.com", "xiaohongshu.com")
+SHORT_HOSTS = ("xhslink.com", "xhslink.cn")
+HOSTS = SHORT_HOSTS + ("xiaohongshu.com", "rednote.com")
 
 
 def extract_url(text: str) -> str | None:
@@ -55,6 +57,57 @@ def get(url: str, cookie: str, timeout: int = 25) -> cr.Response:
     if cookie:
         h["Cookie"] = cookie
     return cr.get(url, headers=h, impersonate="chrome", timeout=timeout)
+
+
+def note_reference(url: str) -> tuple[str, str, str] | None:
+    """从直达链接或登录跳转的 redirectPath 中取 (note_id, xsec_token, xsec_source)。"""
+    todo = [url]
+    seen = set()
+    fallback = None
+    while todo and len(seen) < 12:
+        cur = todo.pop(0)
+        if not cur or cur in seen:
+            continue
+        seen.add(cur)
+        m = ID_RE.search(cur)
+        if m:
+            qs = parse_qs(urlsplit(cur).query)
+            ref = (m.group(1),
+                   (qs.get("xsec_token") or [""])[0],
+                   (qs.get("xsec_source") or ["pc_feed"])[0])
+            if ref[1]:
+                return ref
+            if fallback is None:
+                fallback = ref
+        qs = parse_qs(urlsplit(cur).query)
+        for key in ("redirectPath", "redirect_uri", "redirect", "next", "url"):
+            for val in qs.get(key) or []:
+                nxt = unquote(val)
+                if nxt not in seen:
+                    todo.append(nxt)
+    return fallback
+
+
+def resolve_short_link(url: str, cookie: str = "") -> tuple[str, str, str, str]:
+    """解析 xhslink 短链，返回 (最终 URL, note_id, xsec_token, xsec_source)。
+
+    短链会经 xiaohongshu.com/discovery/item/<id>?xsec_token=… 再 302 到
+    rednote.com/discovery/item 或 rednote.com/login；最终 URL 已不含笔记信息，
+    因此必须从跳转链里拿最后一个带 token 的笔记 URL（不能只看 r.url）。
+    """
+    r = get(url, cookie)
+    chain = [str(h.url) for h in (getattr(r, "history", None) or [])] + [str(r.url)]
+    final = str(r.url)
+    fallback = None
+    for u in chain:
+        ref = note_reference(u)
+        if ref and ref[1]:
+            return final, ref[0], ref[1], ref[2]
+        if ref and fallback is None:
+            fallback = ref
+    if fallback:
+        return final, fallback[0], fallback[1], fallback[2]
+    return final, "", "", ""
 
 
 def clean_js(raw: str) -> str:
@@ -160,19 +213,52 @@ def image_urls(note: dict) -> list[tuple[str, str | None]]:
     return out
 
 
-def video_urls(note: dict) -> list[str]:
-    """优先原始文件（无水印），失败再退回各编码流最高清（列表通常升序，取最后）。"""
+def _as_int(value) -> int:
+    try:
+        return int(float(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def video_candidates(note: dict) -> list[dict]:
+    """按画质从高到低返回视频流：先原始文件源，再按分辨率、码率、帧率、体积排序。
+
+    小红书 stream 的 key 顺序和数组顺序都不是画质顺序：实测同一条视频里
+    EF4[0] 是 720p，而 EF5 里还有 2160×3840；也有 EF5 的 1024×1920 高于 EF4 的 720p。
+    不能按 codec/列表首项取，否则会像旧版一样把 720p 当最高清。
+    """
     vid = note.get("video") or {}
+    out = []
     key = (vid.get("consumer") or {}).get("originVideoKey")
     if key:
-        return [f"https://sns-video-bd.xhscdn.com/{key}"]
-    urls = []
+        out.append({"url": f"https://sns-video-bd.xhscdn.com/{key}",
+                    "width": 0, "height": 0, "fps": 0, "bitrate": 0, "size": 0,
+                    "codec": "origin", "desc": "原始文件"})
+    ranked = []
     streams = (vid.get("media") or {}).get("stream") or {}
-    for codec in ("EF4", "EF5", "EF7", "EF6", "h264", "h265"):
-        for it in streams.get(codec) or []:
-            if it.get("masterUrl"):
-                urls.append(it["masterUrl"])
-    return urls
+    for codec, arr in streams.items():
+        if not isinstance(arr, list):
+            continue
+        for it in arr:
+            if not isinstance(it, dict) or not it.get("masterUrl"):
+                continue
+            ranked.append({
+                "url": it["masterUrl"],
+                "width": _as_int(it.get("width")),
+                "height": _as_int(it.get("height")),
+                "fps": _as_int(it.get("fps")),
+                "bitrate": _as_int(it.get("videoBitrate") or it.get("avgBitrate")),
+                "size": _as_int(it.get("size")),
+                "codec": codec,
+                "desc": it.get("streamDesc") or "",
+            })
+    ranked.sort(key=lambda c: (c["width"] * c["height"], c["bitrate"], c["fps"], c["size"]),
+                reverse=True)
+    return out + ranked
+
+
+def video_urls(note: dict) -> list[str]:
+    return [c["url"] for c in video_candidates(note)]
 
 
 def process(link: str, out_dir: Path, cookie: str) -> bool:
@@ -182,27 +268,28 @@ def process(link: str, out_dir: Path, cookie: str) -> bool:
         return False
     print(f"  [*] 解析: {url}")
 
-    # 短链先跳转拿最终 URL（含 xsec_token）
-    if douyin.host_allowed(url, ("xhslink.com",)):
+    note_id = xsec_token = xsec_source = ""
+    # 短链会跳到 rednote.com/login；从跳转链里保留带 note_id/xsec_token 的中间 URL
+    if douyin.host_allowed(url, SHORT_HOSTS):
         try:
-            # 短链跳转不传 Cookie：xsec_token 是短链自带的时效凭证，不依赖登录态
-            # （实测带/不带 Cookie 拿到的 noteID 与 token 一致）；且跳转会跨 host，
-            # Cookie 头不按域隔离，跟着跳到哪发到哪。
-            r = get(url, "")
-            url = str(r.url)
-            print(f"  [*] 跳转: {url[:80]}")
+            # 短链跳转不传 Cookie：xsec_token 是短链自带的时效凭证，不依赖登录态；
+            # 且跳转会跨 host，Cookie 头不按域隔离，跟着跳到哪发到哪。
+            final, note_id, xsec_token, xsec_source = resolve_short_link(url, "")
+            print(f"  [*] 跳转: {final[:80]}")
+            if note_id:
+                print("  [*] 已从跳转链提取 note_id 与 xsec_token")
         except Exception as e:
             print(f"  [!] 短链跳转失败: {e}")
             return False
+    else:
+        ref = note_reference(url)
+        if ref:
+            note_id, xsec_token, xsec_source = ref
 
-    m = ID_RE.search(url)
-    if not m:
+    if not note_id:
         print("  [!] 无法识别笔记 ID")
         return False
-    note_id = m.group(1)
-    params = dict(re.findall(r"[?&](xsec_token|xsec_source)=([^&\s\"'<>]+)", url))
-    note = fetch_note(note_id, cookie, params.get("xsec_token", ""),
-                      params.get("xsec_source", ""))
+    note = fetch_note(note_id, cookie, xsec_token, xsec_source)
     if not note:
         print("  [!] 笔记数据获取失败（可能被风控/需登录 Cookie/笔记已删除）")
         return False
@@ -215,18 +302,33 @@ def process(link: str, out_dir: Path, cookie: str) -> bool:
     ntype = note.get("type") or "normal"
     if ntype == "video":
         # 视频笔记（imageList 里的 1 张是封面，不下载）
-        vids = video_urls(note)
-        if not vids:
+        videos = video_candidates(note)
+        if not videos:
             print("  [!] 未找到视频地址")
             return False
-        if not (note.get("video") or {}).get("consumer", {}).get("originVideoKey"):
+        if videos[0]["codec"] != "origin":
             print("  [!] 该视频无原始文件源，网页流可能带小红书号水印")
         dest = out_dir / f"{base}.mp4"
         print(f"  [*] 视频: {title[:40] or '(无标题)'} by {author}")
-        done, _ = douyin.download(vids[0], dest, label="视频", timeout=(10, 600))
-        if done:
-            print(f"  [✓] 已保存 → {dest}")
+        chosen = videos[0]
+        if chosen["width"] and chosen["height"]:
+            br = f" {chosen['bitrate'] / 1_000_000:.1f}Mbps" if chosen["bitrate"] else ""
+            fps = f" {chosen['fps']}fps" if chosen["fps"] else ""
+            tag = f"{chosen['codec']}/{chosen['desc']}" if chosen["desc"] else chosen["codec"]
+            print(f"  [*] 选流: {chosen['width']}×{chosen['height']}{fps}{br}（{tag}）")
+        else:
+            print("  [*] 选流: 原始文件源")
+        if dest.exists() and dest.stat().st_size > 0:
+            print(f"  [=] 已存在，跳过：{dest}")
+            print("  [!] 旧版下载的 720p 不会自动替换；要取最高清请先删除该文件后重跑")
             return True
+        for i, cand in enumerate(videos):
+            done, _ = douyin.download(cand["url"], dest, label="视频", timeout=(10, 600))
+            if done:
+                print(f"  [✓] 已保存 → {dest}")
+                return True
+            if i + 1 < len(videos):
+                print(f"  [!] 第{i + 1}档下载失败，尝试下一档…")
         print("  [!] 视频下载失败")
         return False
     elif imgs:

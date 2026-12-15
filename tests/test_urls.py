@@ -144,11 +144,18 @@ def main() -> int:
     ])
     f += check("xhs.extract_url", xhs.extract_url, [
         ("https://xhslink.com/a/abc123", "https://xhslink.com/a/abc123"),
+        ("https://xhslink.cn/o/abc123", "https://xhslink.cn/o/abc123"),
         (f"https://www.xiaohongshu.com/explore/{note}",
          f"https://www.xiaohongshu.com/explore/{note}"),
+        (f"https://www.rednote.com/explore/{note}",
+         f"https://www.rednote.com/explore/{note}"),
+        (f"https://www.rednote.com/discovery/item/{note}",
+         f"https://www.rednote.com/discovery/item/{note}"),
         # 站外域名冒充：CodeQL 告警对应的场景
         ("https://evil.com/?x=xhslink.com", None),
         ("https://xhslink.com.evil.com/a", None),
+        ("https://rednote.com.evil.com/explore/" + note, None),
+        ("https://evil.com/?x=rednote.com", None),
     ])
     f += check("douyin.host_allowed", lambda u: douyin.host_allowed(u, ("xhslink.com",)), [
         ("https://xhslink.com/a/1", True),
