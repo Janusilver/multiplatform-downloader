@@ -474,6 +474,73 @@ class XiaohongshuTests(unittest.TestCase):
         direct.assert_called_once()
         self.assertEqual(direct.call_args.args[0], "https://example.invalid/1080.mp4")
 
+    def test_video_process_skips_existing_file_without_replacing_it(self):
+        note = {
+            "noteId": "a" * 24, "type": "video", "title": "test", "desc": "test",
+            "user": {"nickname": "tester"},
+            "video": {
+                "media": {"stream": {
+                    "EF4": [{"width": 1920, "height": 1080, "fps": 30, "videoBitrate": 1910000,
+                             "audioCodec": "aac", "masterUrl": "https://example.invalid/1080.mp4"}],
+                    "EF5": [{"width": 3840, "height": 2160, "fps": 60, "videoBitrate": 2868000,
+                             "masterUrl": "https://example.invalid/4k.mp4"}],
+                }},
+                "mediaV2": json.dumps({"audio_stream": {"AAC": [
+                    {"master_url": "https://example.invalid/audio.m4a", "stream_type": 103,
+                     "avg_bitrate": 194000, "size": 248000}]}}),
+            },
+        }
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d, \
+             patch.object(xhs, "fetch_note", return_value=note), \
+             patch.object(xhs, "fetch_public_note", return_value={}), \
+             patch.object(xhs, "_download_muxed") as mux, \
+             patch.object(xhs.douyin, "download") as direct, \
+             redirect_stdout(io.StringIO()) as buf:
+            out = Path(d)
+            dest = out / (douyin.sanitize("tester_test") + ".mp4")
+            dest.write_bytes(b"old-low-quality")
+            ok = xhs.process("https://www.xiaohongshu.com/explore/" + "a" * 24, out, "")
+            self.assertEqual(dest.read_bytes(), b"old-low-quality")
+        self.assertTrue(ok)
+        mux.assert_not_called()
+        direct.assert_not_called()
+        self.assertIn("已存在，跳过", buf.getvalue())
+        self.assertIn("不会自动覆盖", buf.getvalue())
+
+    def test_video_process_saves_silent_video_only_when_no_independent_audio(self):
+        note = {
+            "noteId": "a" * 24, "type": "video", "title": "test", "desc": "test",
+            "user": {"nickname": "tester"},
+            "video": {"media": {"stream": {"EF5": [
+                {"width": 3840, "height": 2160, "fps": 60, "videoBitrate": 2868000,
+                 "streamDesc": "FMP4_2K4K_web", "masterUrl": "https://example.invalid/4k.mp4"}]}}},
+        }
+        called = []
+
+        def fake_download(url, target, **kwargs):
+            called.append(url)
+            Path(target).write_bytes(b"silent-video")
+            return True, "video/mp4"
+
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d, \
+             patch.object(xhs, "fetch_note", return_value=note), \
+             patch.object(xhs, "fetch_public_note", return_value={}), \
+             patch.object(xhs, "_download_muxed") as mux, \
+             patch.object(xhs.douyin, "download", side_effect=fake_download), \
+             redirect_stdout(io.StringIO()) as buf:
+            out = Path(d)
+            ok = xhs.process("https://www.xiaohongshu.com/explore/" + "a" * 24, out, "")
+            entries = list(out.iterdir())
+            self.assertEqual([p.name for p in entries], ["tester_test.mp4"])
+            self.assertEqual(entries[0].read_bytes(), b"silent-video")
+        self.assertTrue(ok)
+        mux.assert_not_called()
+        self.assertEqual(called, ["https://example.invalid/4k.mp4"])
+        text = buf.getvalue()
+        self.assertIn("响应中无独立音轨", text)
+        self.assertIn("未找到任何独立音轨数据", text)
+        self.assertIn("无声", text)
+
     def test_video_candidates_also_reads_snake_case_media_v2_stream(self):
         media_v2 = {"stream": {"EF5": [{
             "master_url": "https://example.invalid/v2-4k.mp4", "stream_desc": "v2",
@@ -647,11 +714,11 @@ class GuiPureFunctionTests(unittest.TestCase):
              patch.object(yt_dlp, "YoutubeDL", FakeYDL):
             app = SimpleNamespace(out_dir=Path(d), _post=lambda _msg: None,
                                   _bili_hook=lambda _d: None)
-            ok = gui.App._run_bili(app, "https://www.bilibili.com/video/BV1xx411c7mD")
+            ok = gui.App._run_bili(app, "https://www.bilibili.com/video/BV1aa411c7aa")
         self.assertTrue(ok)
         self.assertEqual(captured["format"], youtube.QUALITY_FORMAT)
         self.assertEqual(captured["format_sort"], youtube.FORMAT_SORT)
-        self.assertEqual(captured["urls"], ["https://www.bilibili.com/video/BV1xx411c7mD"])
+        self.assertEqual(captured["urls"], ["https://www.bilibili.com/video/BV1aa411c7aa"])
         bat = (ROOT / "bilibili.bat").read_text(encoding="utf-8")
         self.assertIn('-f "bv*+ba/b" --format-sort "res,fps,tbr"', bat)
         self.assertNotIn("vcodec^=avc1", bat)
@@ -660,7 +727,7 @@ class GuiPureFunctionTests(unittest.TestCase):
         cases = [
             ("https://www.douyin.com/video/7123456789012345678", "douyin"),
             ("https://xhslink.com/a/abc123", "xhs"),
-            ("BV1xx411c7mD", "bili"),
+            ("BV1aa411c7aa", "bili"),
             ("https://youtu.be/dQw4w9WgXcQ", "youtube"),
             ("https://x.com/jack", "twitter"),
             ("https://www.instagram.com/p/CAbCDefGhIj/", "instagram"),

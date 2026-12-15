@@ -247,7 +247,7 @@ def _download_one(item: dict, out_dir: Path, prefix: str = "", proxy: str = "") 
     print(f"  [*] {shortcode}: {len(media)} 个媒体（{n_img} 图 + {n_vid} 视频）")
     got = 0
     for idx, (kind, url) in enumerate(media, 1):
-        # 不用 Path.with_suffix：作者名含点（如 xx.uyvn）时它会把点后全当扩展名替换，
+        # 不用 Path.with_suffix：作者名含点（如 user.name）时它会把点后全当扩展名替换，
         # 导致多项目互相覆盖。用字符串拼接，文件名任何位置都能含点。
         base = out_dir / f"{prefix}{shortcode}_{idx:02d}"
         part = Path(f"{base}.part")
