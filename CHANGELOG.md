@@ -4,10 +4,12 @@
 
 ## Unreleased
 
-- 修复小红书视频把 `EF4[0]` 直接当最高清、实际下成 720p：现在摊平所有编码流，按分辨率、码率、帧率、体积排序，原始文件源优先；选流会打印实际分辨率，并逐档回退。真实样本旧版 720×1280 → 修复后 1080×1920（ffmpeg 核对）。
+- **画质优先改造**：小红书响应含 `video.consumer.originVideoKey` 时优先原始档；其余候选跨响应/编码组摊平，按像素数、码率、帧率、体积排序。修复把 `EF4[0]` 直接当最高清下成 720p 的问题，并在只有 EF4 的稀疏响应时重取一次候选、从匿名 rednote 备用入口尝试补取唯一原始档字段。
+- 修复小红书最高档 EF5 是纯视频轨、旧逻辑会保存成无声 MP4：现在识别 `audioCodec`，从 `mediaV2.audio_stream.AAC` 选最高平均码率音轨，下载后 `ffmpeg -c copy` 无损封装并逐档回退；临时文件清理。真实样本选到 EF5 4K60 HEVC 2.863 Mbps + AAC-LC 192 kbps，3,915,131 B，双轨解码 0 错。
+- YouTube / B站不再固定优先 H.264（实测会让 YouTube 从可用 VP9 4K 主动降到 AVC 1080p）：默认 `bv*+ba/b` + `res,fps,tbr` 排序；YouTube 高质量格式失败时明确回退 H.264。X 增加 fps 二级排序；Instagram 同分辨率候选取更高 fps/码率/体积；抖音按像素总数→fps→码率排序，且不把最高可用转码冒称原画。
 - 修复小红书短链跳到 `rednote.com/login` 后丢失笔记：支持 `xhslink.cn` / `rednote.com`，从跳转链和 `redirectPath` 取回 note_id/xsec_token，不再只看最终 URL。
 - 已存在同名旧文件不会自动替换；如需重新获取更高清版本，请先删除旧 mp4 再运行。
-- 测试：54 unittest + 57 URL 断言。
+- 测试：64 unittest + 57 URL 断言；真实下载验证小红书最高档双轨与 B站 GUI 质量优先档。
 
 ## 1.7.4 — 2026-12-15
 

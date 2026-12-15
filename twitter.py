@@ -72,8 +72,8 @@ def process(url: str, out_dir: Path, cookie_path: str | None = None,
         "nooverwrites": True,          # 已存在的文件跳过，不重复下
         # X 同分辨率会给多条流（http-* 渐进 / hls-* 分片），默认排序在有 ffmpeg 时会
         # 挑 HLS 分片、码率只有 http-* 的一半（实测 720p：hls 10.57MB vs http 11.75MB）。
-        # 显式按「分辨率→码率」排序，保证拿到最高档。
-        "format_sort": ["res", "tbr"],
+        # 显式按「分辨率→帧率→码率」排序，避免默认排序或格式名误导选到低档。
+        "format_sort": ["res", "fps", "tbr"],
     }
     cookie_tmp_dir: str | None = None
     if cookie_path and Path(cookie_path).exists():

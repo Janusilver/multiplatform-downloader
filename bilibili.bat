@@ -22,7 +22,7 @@ del "%CKFILE%" 2>nul
 if exist "%~dp0bilibili_cookies.txt" copy /y "%~dp0bilibili_cookies.txt" "%CKFILE%" >nul
 if exist "%CKFILE%" set CK=--cookies "%CKFILE%"
 echo Downloading...
-.venv\Scripts\python.exe -m yt_dlp --no-playlist --proxy "" %CK% --ffmpeg-location "%~dp0ffmpeg" -f "bv*[vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b" -o "downloads\%%(title)s [%%(id)s].%%(ext)s" "%url%"
+.venv\Scripts\python.exe -m yt_dlp --no-playlist --proxy "" %CK% --ffmpeg-location "%~dp0ffmpeg" -f "bv*+ba/b" --format-sort "res,fps,tbr" -o "downloads\%%(title)s [%%(id)s].%%(ext)s" "%url%"
 del "%CKFILE%" 2>nul
 echo.
 pause

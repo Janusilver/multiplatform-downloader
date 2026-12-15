@@ -150,14 +150,24 @@ def _find_ffmpeg(base_dir: Path) -> Path | None:
     return douyin.find_ffmpeg(base_dir)
 
 
-def _fmt_opts(ffmpeg: Path | None) -> dict:
+QUALITY_FORMAT = "bv*+ba/b"
+COMPAT_FORMAT = "bv*[vcodec^=avc1]+ba[ext=m4a]/bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b"
+FORMAT_SORT = ["res", "fps", "tbr"]
+
+
+def _fmt_opts(ffmpeg: Path | None, compatibility: bool = False) -> dict:
+    """默认按清晰度/帧率/码率取最高质量；兼容 H.264 只作失败回退。
+
+    旧版把 H.264 放在第一优先级，可能在平台同时提供更高分辨率/码率格式时
+    主动选低规格档。这里默认 `bv*+ba/b` 让 yt-dlp 取最佳视频+最佳音频；
+    遇到 4K AV1 等格式下载失败时，process() 会明确提示并回退到兼容格式。
+    """
     opts: dict = {
         "quiet": True,
         "no_warnings": True,
         "nooverwrites": True,               # 已存在的文件跳过
-        "format": "bv*[vcodec^=avc1]+ba[ext=m4a]/bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b",
-        # 优先 H.264 + m4a：兼容性最好，且避开 4K AV1 流在部分网络下下到一半 403 的问题；
-        # 没有 avc1 档（如纯 4K 视频）时退回最佳画质
+        "format": COMPAT_FORMAT if compatibility else QUALITY_FORMAT,
+        "format_sort": list(FORMAT_SORT),
         "retries": 3,
         "fragment_retries": 3,
         "ignoreerrors": True,               # 列表里个别视频失败不中断整体
@@ -176,6 +186,14 @@ def _run_ytdlp(opts: dict, url: str):
         return None
     except yt_dlp.utils.DownloadError as e:
         return e
+
+
+def _download_missing(err, out_dir: Path, before: set[Path]) -> bool:
+    """本轮是否没有产出完整成品；播放列表 ignoreerrors 会把失败吞成 err=None。"""
+    if err is not None:
+        return True
+    return not any(not p.name.endswith((".part", ".ytdl"))
+                   for p in _snapshot(out_dir) - before)
 
 
 def process(url: str, out_dir: Path, cookie_path: str | None = None,
@@ -246,13 +264,8 @@ def process(url: str, out_dir: Path, cookie_path: str | None = None,
         err = _run_ytdlp(opts, url)
         if cancel_event is not None and cancel_event.is_set():
             raise InterruptedError("已取消")
-        # ignoreerrors=True 的播放列表即使所有条目都失败，err 也可能是 None；按有没有新文件判断。
-        # 2026-12-15 实测：带 Cookie 播放列表 2 条都报 Requested format is not available、0 文件，
-        # 但旧逻辑只看 err 不会触发去 Cookie 回退。
-        no_files = not [p for p in (_snapshot(out_dir) - before)
-                        if not p.name.endswith((".part", ".ytdl"))]
-        need_fallback = err is not None or (want_list and no_files)
-        if need_fallback and opts.get("cookiefile"):
+        failed = _download_missing(err, out_dir, before)
+        if failed and opts.get("cookiefile"):
             # 登录态 Cookie 会触发 YouTube 的 SABR-only 实验（只下发图片流），格式全不可用；
             # 公开视频去掉 Cookie 反而能解析，所以自动回退一次。
             if err is not None:
@@ -261,6 +274,17 @@ def process(url: str, out_dir: Path, cookie_path: str | None = None,
                 print("  [!] 带 Cookie 的播放列表没有文件落盘（可能触发 SABR-only），改为去 Cookie 重试")
             print("  [*] 去掉 Cookie 重试（登录态可能触发 SABR-only 实验）...")
             opts.pop("cookiefile", None)
+            _cleanup_partial(out_dir, before)
+            err = _run_ytdlp(opts, url)
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("已取消")
+            failed = _download_missing(err, out_dir, before)
+        if failed and opts.get("format") != COMPAT_FORMAT:
+            # 质量优先的档（例如 4K AV1）可能因 CDN/IP 临时限制失败；不直接判死刑，
+            # 明确降级为兼容性最好的 H.264 再试一次，让用户看到发生过高档回退。
+            print("  [!] 最高画质格式下载失败，回退到 H.264 兼容档重试一次…")
+            _cleanup_partial(out_dir, before)
+            opts["format"] = COMPAT_FORMAT
             err = _run_ytdlp(opts, url)
             if cancel_event is not None and cancel_event.is_set():
                 raise InterruptedError("已取消")
