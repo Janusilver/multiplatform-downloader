@@ -54,7 +54,7 @@
 
 ## 源码运行与测试
 
-要求 Python 3.10+。Windows 上可完整运行 GUI；Linux 已实测离线测试与 B站真实下载（WSL2 Ubuntu 24.04），其余平台未在 Linux 实机验证，详见 [Linux 说明](docs/LINUX.md)；macOS 未测试。
+要求 Python 3.10+。Windows 上可完整运行 GUI；Linux 已在 WSL2 Ubuntu 24.04 实测离线测试、B站/YouTube/X 单条/Instagram 单条真实下载与小红书图文下载；抖音详情兜底、X/Instagram 主页批量等浏览器依赖与 GUI 未在 Linux 实机验证，详见 [Linux 说明](docs/LINUX.md)；macOS 未测试。
 
 **Windows：**
 
