@@ -10,6 +10,7 @@
 - 修复小红书短链跳到 `rednote.com/login` 后丢失笔记：支持 `xhslink.cn` / `rednote.com`，从跳转链和 `redirectPath` 取回 note_id/xsec_token，不再只看最终 URL。
 - 已存在同名旧文件不会自动替换；如需重新获取更高清版本，请先删除旧 mp4 再运行。
 - **Linux 基础命令行支持**：新增跨平台 `bilibili.py`（完整链接 / 裸 BV/av 号 / b23.tv 短链，固定直连、临时 Cookie 副本、ffmpeg 合并与失败清理）；`douyin_browser.find_browser()` 补 PATH 与 `/snap/bin/chromium` 等 Linux 路径；补 `docs/LINUX.md`、中英 README 的 Linux 源码运行说明及 `tests/test_linux.py`。WSL2 Ubuntu 24.04 / Python 3.12 实测未登录 B站 72s 视频：28,199,489 B，ffmpeg 核对 1080×1920 H.264 + AAC，退出码 0。Linux GUI 与免安装包不在本次范围。
+- Linux 实测补充（WSL2 Ubuntu 24.04，未装 Chrome）：真实下载验证 B站（裸 BV + b23.tv 短链）、YouTube 短样本、X 单条、Instagram 单条与小红书图文（6 张）；12 个模块 import 与 CLI `--help` 通过。抖音详情兜底、X/Instagram 主页批量等浏览器路径未在 Linux 实机验证；详见 `docs/LINUX.md`。
 - 测试：73 unittest + 57 URL 断言；真实下载验证小红书最高档双轨（含旧文件跳过与无独立音轨时的无声兜底/次档回退）与 B站 GUI 质量优先档与 Linux B站 CLI。
 
 ## 1.7.4 — 2026-12-15

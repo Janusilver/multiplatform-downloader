@@ -54,7 +54,7 @@ When the original file is publicly available to the current account, it is prefe
 
 ## Run from source and test
 
-Python 3.10+ is required. The GUI is fully exercised on Windows. On Linux, offline tests and a real Bilibili download were verified on Ubuntu 24.04 (WSL2); other platforms were not verified on Linux hardware — see the [Linux guide](docs/LINUX.md); macOS is untested.
+Python 3.10+ is required. The GUI is fully exercised on Windows. On Linux, offline tests, real downloads from Bilibili, YouTube, single X posts and single Instagram posts, and a Xiaohongshu image note were verified on Ubuntu 24.04 (WSL2); browser-dependent paths (Douyin detail fallback, X/Instagram profile batches) and the GUI were not verified on Linux hardware — see the [Linux guide](docs/LINUX.md); macOS is untested.
 
 **Windows:**
 
