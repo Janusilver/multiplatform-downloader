@@ -2,6 +2,13 @@
 
 面向用户的版本说明以 [GitHub Releases](https://github.com/Janusilver/multiplatform-downloader/releases) 为准；这里记录尚未发布的改动和概要。
 
+## Unreleased
+
+- 修复小红书视频把 `EF4[0]` 直接当最高清、实际下成 720p：现在摊平所有编码流，按分辨率、码率、帧率、体积排序，原始文件源优先；选流会打印实际分辨率，并逐档回退。真实样本旧版 720×1280 → 修复后 1080×1920（ffmpeg 核对）。
+- 修复小红书短链跳到 `rednote.com/login` 后丢失笔记：支持 `xhslink.cn` / `rednote.com`，从跳转链和 `redirectPath` 取回 note_id/xsec_token，不再只看最终 URL。
+- 已存在同名旧文件不会自动替换；如需重新获取更高清版本，请先删除旧 mp4 再运行。
+- 测试：54 unittest + 57 URL 断言。
+
 ## 1.7.4 — 2026-12-15
 
 - Instagram 单帖接口改用不自动跟随 302：识别会话被服务端注销（`Set-Cookie: sessionid=deleted`）或跳登录/首页时直接提示重新导出 `instagram_cookies.txt`，不再报 `Maximum (30) redirects followed`；冷 Cookie 首次 302 带回新 Set-Cookie 时合并后重试一次。补 2 条回归测试（51 unittest）。
