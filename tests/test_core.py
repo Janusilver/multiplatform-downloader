@@ -259,6 +259,50 @@ class XiaohongshuTests(unittest.TestCase):
         self.assertIsNone(parsed["n"])
         self.assertEqual(xhs.parse_state("no state here"), {})
 
+    def test_image_source_uses_raw_cdn_object_not_processed_preview(self):
+        token = "fake-original-image-token-0001"
+        raw = "https://sns-img-bd.xhscdn.com/" + token
+        im = {
+            "fileId": token,
+            "traceId": token,
+            "width": 1080, "height": 1440,
+            "urlDefault": ("https://sns-webpic-qc.xhscdn.com/20261217123456/"
+                           + token + "!nd_dft_wlteh_webp_3"),
+            "original": ("https://sns-i11.rednotecdn.com/" + token
+                         + "?imageView2/2/w/5000/h/5000/format/webp/q/90&sc=ORIGINAL"),
+        }
+        self.assertEqual(xhs.image_source_url(im), raw)
+
+        # App API 用 snake_case；fileid 优先，trace_id 也可作为原始对象标识。
+        app = {"fileid": "fake-fileid-token", "trace_id": "fake-trace-token",
+               "original": "https://sns-i11.rednotecdn.com/fake-trace-token?sc=ORIGINAL"}
+        self.assertEqual(xhs.image_source_url(app),
+                         "https://sns-img-bd.xhscdn.com/fake-fileid-token")
+        self.assertEqual(xhs.image_source_url({"traceId": "fake-trace-token"}),
+                         "https://sns-img-bd.xhscdn.com/fake-trace-token")
+
+        # 只有预览 URL 时去掉域名、日期前缀、查询参数与 ! 变换后缀，仍走原始对象。
+        preview_only = {"urlDefault":
+                        "https://sns-webpic-qc.xhscdn.com/20261217123456/"
+                        "fake-token!nd_dft_wlteh_webp_3?x=1"}
+        self.assertEqual(xhs.image_source_url(preview_only),
+                         "https://sns-img-bd.xhscdn.com/fake-token")
+        self.assertEqual(xhs.image_token(token), token)
+        self.assertEqual(xhs.image_source_url({"width": 1080, "height": 1440}), "")
+
+    def test_image_urls_returns_raw_images_and_keeps_live_photo_stream(self):
+        token = "fake-live-cover-token"
+        note = {"imageList": [{
+            "fileId": token,
+            "urlDefault": "https://sns-webpic-qc.xhscdn.com/20261217123456/"
+                          + token + "!nd_dft_wlteh_webp_3",
+            "stream": {"h264": [{"masterUrl": "https://example.invalid/live.mp4"}]},
+        }]}
+        self.assertEqual(xhs.image_urls(note), [
+            ("https://sns-img-bd.xhscdn.com/" + token,
+             "https://example.invalid/live.mp4"),
+        ])
+
     def test_video_candidates_rank_by_resolution_then_bitrate(self):
         """旧版按 EF4[0] 取会下成 720p；必须按真实分辨率/码率排序，且不偏袒某个 codec。"""
         note = {"video": {"media": {"stream": {

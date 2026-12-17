@@ -215,14 +215,41 @@ def image_token(url: str) -> str:
     u = re.sub(r"^https?://", "", u).lstrip("/")
     parts = u.split("/")
     if len(parts) > 1 and "." in parts[0]:   # 首段是域名
-        u = "/".join(parts[1:])
-    return u
+        parts = parts[1:]
+    if len(parts) > 1 and re.fullmatch(r"\d{10,}", parts[0]):
+        parts = parts[1:]                   # 网页预览 URL 可能带日期时间戳前缀
+    return "/".join(parts)
+
+
+def image_source_url(image: dict) -> str:
+    """返回不带 imageView2/缩放/格式参数的 CDN 原始图片对象 URL。
+
+    小红书图片没有类似视频 consumer.originVideoKey 的独立“原始上传档”字段；
+    原始对象（实测为 JPEG）由图片 token 定位。优先用 fileId/traceId；旧版或 App 接口的
+    snake_case 字段（fileid/trace_id）也兼容。urlDefault/url/urlPre 以及 App 的
+    original 都带 imageView2 加工参数（例如 format/webp/q/90），不能直接当原图，
+    只从中提取 token，再统一拼回不带任何变换参数的原始对象地址。
+    """
+    for field in ("fileId", "fileid", "traceId", "trace_id"):
+        token = image_token(str(image.get(field) or ""))
+        if token:
+            return f"https://sns-img-bd.xhscdn.com/{token}"
+    for field in ("urlOriginal", "urlDefault", "original", "url", "urlPre",
+                  "url_size_large"):
+        src = image.get(field) or ""
+        if src:
+            token = image_token(str(src))
+            if token:
+                return f"https://sns-img-bd.xhscdn.com/{token}"
+    return ""
 
 
 def image_urls(note: dict) -> list[tuple[str, str | None]]:
-    """返回 [(图片URL, 动图URL或None)]，图片为无水印原图。
-    原图 key 是 imageList[].fileId；动图（实况图）是 imageList[].stream 里
-    第一个非空流（EF4/h264）的 masterUrl。"""
+    """返回 [(CDN 原始图片 URL, 动图 URL 或 None)]。
+
+    图片不再直接使用任何带 imageView2/format 的预览地址，统一走
+    image_source_url() 的原始对象。动图（实况图）保持既有 stream masterUrl 选择。
+    """
     out = []
     for im in note.get("imageList") or []:
         live = None
@@ -232,13 +259,7 @@ def image_urls(note: dict) -> list[tuple[str, str | None]]:
             if lst and lst[0].get("masterUrl"):
                 live = lst[0]["masterUrl"]
                 break
-        fid = im.get("fileId") or ""
-        url = f"https://sns-img-bd.xhscdn.com/{fid}" if fid else ""
-        if not url:
-            src = im.get("urlDefault") or im.get("url") or ""
-            url = (f"https://sns-img-bd.xhscdn.com/{image_token(src)}"
-                   if src else "")
-        out.append((url, live))
+        out.append((image_source_url(im), live))
     return out
 
 
@@ -609,6 +630,7 @@ def process(link: str, out_dir: Path, cookie: str) -> bool:
         print("  [!] 视频下载失败")
         return False
     elif imgs:
+        print(f"  [*] 图文原图: {len(imgs)} 张（CDN 原始图片对象，不走 webp 预览参数）")
         sub = out_dir / base
         sub.mkdir(parents=True, exist_ok=True)
         ok = 0

@@ -8,10 +8,11 @@
 - 修复小红书最高档 EF5 是纯视频轨、旧逻辑会保存成无声 MP4：现在识别 `audioCodec`，从 `mediaV2.audio_stream.AAC` 选最高平均码率音轨，下载后 `ffmpeg -c copy` 无损封装并逐档回退；临时文件清理。真实样本选到 EF5 4K60 HEVC 2.863 Mbps + AAC-LC 192 kbps，3,915,131 B，双轨解码 0 错。
 - YouTube / B站不再固定优先 H.264（实测会让 YouTube 从可用 VP9 4K 主动降到 AVC 1080p）：默认 `bv*+ba/b` + `res,fps,tbr` 排序；YouTube 高质量格式失败时明确回退 H.264。X 增加 fps 二级排序；Instagram 同分辨率候选取更高 fps/码率/体积；抖音按像素总数→fps→码率排序，且不把最高可用转码冒称原画。
 - 修复小红书短链跳到 `rednote.com/login` 后丢失笔记：支持 `xhslink.cn` / `rednote.com`，从跳转链和 `redirectPath` 取回 note_id/xsec_token，不再只看最终 URL。
+- 加固小红书图文原始图片取源：新增 `image_source_url()`，优先 `fileId`/`fileid`/`traceId`/`trace_id`，只有预览 URL 时才提取 token（并去掉日期前缀、`!` 变换与查询参数），统一请求不带 `imageView2` 的 CDN 原始对象，避免误用 WebP/q90 加工图；选源日志明确打印“图文原图”。补 2 条离线回归（当前 75 unittest）。
 - 已存在同名旧文件不会自动替换；如需重新获取更高清版本，请先删除旧 mp4 再运行。
 - **Linux 基础命令行支持**：新增跨平台 `bilibili.py`（完整链接 / 裸 BV/av 号 / b23.tv 短链，固定直连、临时 Cookie 副本、ffmpeg 合并与失败清理）；`douyin_browser.find_browser()` 补 PATH 与 `/snap/bin/chromium` 等 Linux 路径；补 `docs/LINUX.md`、中英 README 的 Linux 源码运行说明及 `tests/test_linux.py`。WSL2 Ubuntu 24.04 / Python 3.12 实测未登录 B站 72s 视频：28,199,489 B，ffmpeg 核对 1080×1920 H.264 + AAC，退出码 0。Linux GUI 与免安装包不在本次范围。
 - Linux 实测补充（WSL2 Ubuntu 24.04，未装 Chrome）：真实下载验证 B站（裸 BV + b23.tv 短链）、YouTube 短样本、X 单条、Instagram 单条与小红书图文（6 张）；12 个模块 import 与 CLI `--help` 通过。抖音详情兜底、X/Instagram 主页批量等浏览器路径未在 Linux 实机验证；详见 `docs/LINUX.md`。
-- 测试：73 unittest + 57 URL 断言；真实下载验证小红书最高档双轨（含旧文件跳过与无独立音轨时的无声兜底/次档回退）与 B站 GUI 质量优先档与 Linux B站 CLI。
+- 测试：75 unittest + 57 URL 断言；真实下载验证小红书最高档双轨（含旧文件跳过与无独立音轨时的无声兜底/次档回退）与 B站 GUI 质量优先档与 Linux B站 CLI。
 
 ## 1.7.4 — 2026-12-15
 

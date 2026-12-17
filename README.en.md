@@ -17,7 +17,7 @@
 
 ## Why this project
 
-- **Careful support for Chinese platforms**: Douyin galleries and Live Photos (cover jpg + motion mp4); Xiaohongshu originals and Live Photos; Bilibili 1080P/4K video with audio merged automatically.
+- **Careful support for Chinese platforms**: Douyin galleries and Live Photos (cover jpg + motion mp4); Xiaohongshu fetches the raw CDN image object without `imageView2` parameters (not WebP previews or processed derivatives), plus Live Photos; Bilibili 1080P/4K video with audio merged automatically.
 - **Quality first**: Xiaohongshu prefers the original file when `originVideoKey` is exposed; otherwise it ranks actual resolution/fps/bitrate and muxes the best video-only EF5 tier with the highest standalone AAC track. YouTube and Bilibili no longer default to H.264; YouTube explicitly falls back to a compatible format only if the quality-first format fails. Douyin saves the highest available transcoded tier and does not label it as the original.
 - **Visible batch progress**: paste a whole share message, a multi-line queue or a clipboard link; each task shows waiting / running / succeeded / failed / cancelled; cancel the current batch or retry only unfinished items. Download history and X profile batches with filters are included.
 - **Local-first**: no project-operated server, account system, ads or telemetry. Cookies are used only with their matching platforms; see [PRIVACY.md](PRIVACY.md).
