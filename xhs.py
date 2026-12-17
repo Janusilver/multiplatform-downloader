@@ -62,6 +62,29 @@ def get(url: str, cookie: str, timeout: int = 25) -> cr.Response:
     return cr.get(url, headers=h, impersonate="chrome", timeout=timeout)
 
 
+def load_cookie_file(path: str) -> str:
+    """从同时含新旧域的导出文件中选真实登录态，避免同名 web_session 冲突。
+
+    实测浏览器可能在新旧两个域都放 web_session：xiaohongshu.com 组带
+    id_token/unread/webBuild（登录态），rednote.com 组只有游客 Cookie。故先选带
+    id_token 的组，再回退到含 web_session 的组，最后任意可用组；不能盲目新域优先。
+    """
+    p = Path(path)
+    if not p.exists():
+        return ""
+    cands = [douyin.load_cookie_str(str(p), host=h)
+             for h in ("www.rednote.com", "www.xiaohongshu.com")]
+    names = [[part.split("=", 1)[0] for part in ck.split("; ")]
+             for ck in cands]
+    for ck, keys in zip(cands, names):
+        if ck and "id_token" in keys:
+            return ck
+    for ck, keys in zip(cands, names):
+        if ck and "web_session" in keys:
+            return ck
+    return next((ck for ck in cands if ck), "")
+
+
 def note_reference(url: str) -> tuple[str, str, str] | None:
     """从直达链接或登录跳转的 redirectPath 中取 (note_id, xsec_token, xsec_source)。"""
     todo = [url]
@@ -242,6 +265,29 @@ def image_source_url(image: dict) -> str:
             if token:
                 return f"https://sns-img-bd.xhscdn.com/{token}"
     return ""
+
+
+def image_extension(path: Path) -> str:
+    """按文件魔数给原始图片定扩展名（CDN 可能返回 application/octet-stream）。"""
+    with open(path, "rb") as f:
+        head = f.read(32)
+    if head.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp"
+    if len(head) >= 12 and head[4:8] == b"ftyp":
+        brand = head[8:12]
+        compat = head[8:32]
+        if brand in (b"heic", b"heix", b"hevc", b"hevx") or b"heic" in compat:
+            return ".heic"
+        if brand in (b"avif", b"avis") or b"avif" in compat:
+            return ".avif"
+        return ".heif"
+    return ".jpg"
 
 
 def image_urls(note: dict) -> list[tuple[str, str | None]]:
@@ -636,11 +682,12 @@ def process(link: str, out_dir: Path, cookie: str) -> bool:
         ok = 0
         for i, (u, live) in enumerate(imgs, 1):
             if u:
-                ext = ".jpg"
                 done, _ = douyin.download(u, sub / f"{i:02d}.tmp", label=f"图片{i}",
                                           timeout=(10, 300))
                 if done:
-                    (sub / f"{i:02d}.tmp").replace(sub / f"{i:02d}{ext}")
+                    tmp = sub / f"{i:02d}.tmp"
+                    ext = image_extension(tmp)
+                    tmp.replace(sub / f"{i:02d}{ext}")
                     ok += 1
             if live:  # 动图（Live Photo）附带的短视频
                 done, _ = douyin.download(live, sub / f"{i:02d}.mp4", label=f"动图{i}",
@@ -669,8 +716,7 @@ def main() -> None:
     # 默认固定到脚本目录，避免从别处运行把下载散落到当前目录
     out_dir = Path(args.output) if args.output else Path(__file__).resolve().parent / "downloads"
     out_dir.mkdir(parents=True, exist_ok=True)
-    cookie_path = Path(args.cookie)
-    cookie = douyin.load_cookie_str(str(cookie_path)) if cookie_path.exists() else ""
+    cookie = load_cookie_file(args.cookie)
     if not cookie:
         print("[!] 未找到 xhs_cookies.txt —— 匿名可用，但可能被风控；建议登录后导出 Cookie")
 

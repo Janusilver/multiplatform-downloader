@@ -1204,8 +1204,7 @@ class App:
         except ImportError as e:
             self._post(f"  [!] 小红书依赖缺失（curl_cffi）：{e}")
             return False
-        cookie = (douyin.load_cookie_str(str(XHS_COOKIE_PATH))
-                  if XHS_COOKIE_PATH.exists() else "")
+        cookie = xhs.load_cookie_file(str(XHS_COOKIE_PATH))
         self.out_dir.mkdir(parents=True, exist_ok=True)
         return xhs.process(url, self.out_dir, cookie)
 

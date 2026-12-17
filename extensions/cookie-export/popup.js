@@ -1,7 +1,9 @@
 // 多平台 Cookie 导出：抖音 / 小红书 / B站 / YouTube / X / Instagram（Netscape 格式，含 HttpOnly）
 const SITES = {
   'btn-dy':  { domain: '.douyin.com',       file: 'douyin_cookies.txt',   name: '抖音' },
-  'btn-xhs': { domain: '.xiaohongshu.com',  file: 'xhs_cookies.txt',      name: '小红书' },
+  // 小红书现会把网页登录跳转到 rednote.com，登录态 Cookie 存在新域；旧域仍可能有游客/兼容 Cookie。
+  // 两域一起导，避免只导旧域拿到 loggedIn=false 的无效登录态。
+  'btn-xhs': { domains: ['.rednote.com', '.xiaohongshu.com'], file: 'xhs_cookies.txt', name: '小红书' },
   // B站 4K / 1080P60 只对大会员登录态开放，未登录最高 1080P。
   'btn-bili': { domain: '.bilibili.com',    file: 'bilibili_cookies.txt', name: 'B站' },
   // YouTube 的登录态跨两个域：`.youtube.com` 放 VISITOR_INFO1_LIVE/LOGIN_INFO 一类，

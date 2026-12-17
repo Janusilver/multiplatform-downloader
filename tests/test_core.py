@@ -303,6 +303,58 @@ class XiaohongshuTests(unittest.TestCase):
              "https://example.invalid/live.mp4"),
         ])
 
+    def test_load_cookie_file_prefers_domain_group_with_login_fingerprint(self):
+        rows = [
+            "# Netscape HTTP Cookie File",
+            ".rednote.com\tTRUE\t/\tTRUE\t0\tweb_session\tnew-session",
+            ".xiaohongshu.com\tTRUE\t/\tTRUE\t0\tweb_session\told-session",
+            ".xiaohongshu.com\tTRUE\t/\tTRUE\t0\tid_token\tlogin-proof",
+        ]
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d:
+            p = Path(d) / "xhs_cookies.txt"
+            p.write_text("\n".join(rows), encoding="utf-8")
+            ck = xhs.load_cookie_file(str(p))
+        self.assertEqual(ck, "web_session=old-session; id_token=login-proof")
+
+        # 新域只有游客 Cookie、登录态仍在旧域时，应回退到含 web_session 的旧域组。
+        rows = [
+            "# Netscape HTTP Cookie File",
+            ".rednote.com\tTRUE\t/\tTRUE\t0\ta1\tguest",
+            ".xiaohongshu.com\tTRUE\t/\tTRUE\t0\tweb_session\told-session",
+        ]
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d:
+            p = Path(d) / "xhs_cookies.txt"
+            p.write_text("\n".join(rows), encoding="utf-8")
+            ck = xhs.load_cookie_file(str(p))
+        self.assertEqual(ck, "web_session=old-session")
+
+        rows = [
+            "# Netscape HTTP Cookie File",
+            ".rednote.com\tTRUE\t/\tTRUE\t0\tweb_session\trednote-session",
+            ".rednote.com\tTRUE\t/\tTRUE\t0\tid_token\trednote-login-proof",
+        ]
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d:
+            p = Path(d) / "xhs_cookies.txt"
+            p.write_text("\n".join(rows), encoding="utf-8")
+            ck = xhs.load_cookie_file(str(p))
+        self.assertEqual(ck, "web_session=rednote-session; id_token=rednote-login-proof")
+
+    def test_image_extension_sniffs_original_format_instead_of_assuming_jpg(self):
+        samples = {
+            ".jpg": b"\xff\xd8\xff\xe0" + b"\x00" * 28,
+            ".png": b"\x89PNG\r\n\x1a\n" + b"\x00" * 24,
+            ".webp": b"RIFF\x10\x00\x00\x00WEBP" + b"\x00" * 20,
+            ".heic": b"\x00\x00\x00\x20ftypheic\x00\x00\x00\x00mif1miafheic" + b"\x00" * 8,
+            ".heix": b"\x00\x00\x00\x20ftypheix\x00\x00\x00\x00mif1MiHAheix" + b"\x00" * 8,
+            ".avif": b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1" + b"\x00" * 8,
+        }
+        with tempfile.TemporaryDirectory(prefix="dsh-offline-test-") as d:
+            for expected, magic in samples.items():
+                p = Path(d) / "raw.bin"
+                p.write_bytes(magic)
+                ext = xhs.image_extension(p)
+                self.assertEqual(".heic" if expected == ".heix" else expected, ext)
+
     def test_video_candidates_rank_by_resolution_then_bitrate(self):
         """旧版按 EF4[0] 取会下成 720p；必须按真实分辨率/码率排序，且不偏袒某个 codec。"""
         note = {"video": {"media": {"stream": {
